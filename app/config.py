@@ -63,7 +63,7 @@ class Settings:
     memory_semantic_threshold: float = 0.65
 
     # Fournisseurs d'IA (ordre de priorité, bascule automatique en cas de panne)
-    llm_priority: str = "anthropic,openai,deepseek,gemini,groq,openrouter,ollama"
+    llm_priority: str = "openai,anthropic,deepseek,gemini,groq,openrouter,ollama"
     llm_routing_mode: str = "QUALITY"
     llm_economy_allow_paid: bool = False
     llm_trusted_providers: str = ""
@@ -80,9 +80,11 @@ class Settings:
     anthropic_model_deep: str = "claude-opus-5-5"
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
-    openai_model: str = "gpt-4o"
-    openai_model_fast: str = "gpt-4o-mini"
-    openai_model_deep: str = ""
+    openai_model: str = "gpt-6.2-sol"
+    openai_model_fast: str = "gpt-6-luna"
+    openai_model_deep: str = "gpt-6.3-astra"
+    openai_image_model: str = "gpt-image-2"  # modèle d'images : à vérifier sur le compte (/v1/models)
+    image_daily_limit: int = 10              # images par jour (0 = sans limite) : chaque image coûte de l'argent
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-chat"
@@ -94,7 +96,15 @@ class Settings:
 
     # Garde-fous de coût et de boucle
     daily_token_budget: int = 1_500_000
+    autonomy_token_budget: int = 400_000   # part du total réservée à l'activité autonome (0 = pas de plafond propre)
+    daily_budget_usd: float = 0.0          # plafond de dépense estimée en dollars (0 = désactivé)
+    llm_prices: str = ""                   # JSON {"modèle": [entrée, sortie]} en $ par million de jetons
     max_tool_rounds: int = 12
+
+    # Présence « astrale » : jeton du petit programme local qui annonce à voix haute / en notification
+    astral_token: str = ""
+    # Initiative : jours minimum entre deux propositions de code décidées par KIRA (0 = jamais)
+    initiative_code_every_days: int = 7
 
     # Évolution : ouverture de pull requests (jamais de fusion automatique)
     github_token: str = ""
@@ -131,7 +141,7 @@ class Settings:
             embedding_dimensions=_i("EMBEDDING_DIMENSIONS", 1024),
             embedding_timeout=_i("EMBEDDING_TIMEOUT", 5),
             memory_semantic_threshold=_f("MEMORY_SEMANTIC_THRESHOLD", 0.65),
-            llm_priority=_s("LLM_PRIORITY", "anthropic,openai,deepseek,gemini,groq,openrouter,ollama"),
+            llm_priority=_s("LLM_PRIORITY", "openai,anthropic,deepseek,gemini,groq,openrouter,ollama"),
             llm_routing_mode=_s("LLM_ROUTING_MODE", "QUALITY"),
             llm_economy_allow_paid=_b("LLM_ECONOMY_ALLOW_PAID", False),
             llm_trusted_providers=_s("LLM_TRUSTED_PROVIDERS"),
@@ -148,9 +158,11 @@ class Settings:
             anthropic_model_deep=_s("ANTHROPIC_MODEL_DEEP", "claude-opus-5-5"),
             openai_api_key=_s("OPENAI_API_KEY"),
             openai_base_url=_s("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-            openai_model=_s("OPENAI_MODEL", "gpt-4o"),
-            openai_model_fast=_s("OPENAI_MODEL_FAST", "gpt-4o-mini"),
-            openai_model_deep=_s("OPENAI_MODEL_DEEP"),
+            openai_model=_s("OPENAI_MODEL", "gpt-6.2-sol"),
+            openai_model_fast=_s("OPENAI_MODEL_FAST", "gpt-6-luna"),
+            openai_model_deep=_s("OPENAI_MODEL_DEEP", "gpt-6.3-astra"),
+            openai_image_model=_s("OPENAI_IMAGE_MODEL", "gpt-image-2"),
+            image_daily_limit=_i("IMAGE_DAILY_LIMIT", 10),
             deepseek_api_key=_s("DEEPSEEK_API_KEY"),
             deepseek_base_url=_s("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
             deepseek_model=_s("DEEPSEEK_MODEL", "deepseek-chat"),
@@ -160,10 +172,15 @@ class Settings:
             ollama_url=_s("OLLAMA_URL"),
             ollama_model=_s("OLLAMA_MODEL", "mistral:7b"),
             daily_token_budget=_i("DAILY_TOKEN_BUDGET", 1_500_000),
+            autonomy_token_budget=_i("AUTONOMY_TOKEN_BUDGET", 400_000),
+            daily_budget_usd=_f("DAILY_BUDGET_USD", 0.0),
+            llm_prices=_s("LLM_PRICES"),
             max_tool_rounds=_i("MAX_TOOL_ROUNDS", 12),
             github_token=_s("GITHUB_TOKEN"),
             github_repo=_s("GITHUB_REPO", "BlackGhost99/KIRA"),
             github_base_branch=_s("GITHUB_BASE_BRANCH", "main"),
+            astral_token=_s("ASTRAL_TOKEN"),
+            initiative_code_every_days=_i("INITIATIVE_CODE_EVERY_DAYS", 7),
             evolution_run_tests=_b("EVOLUTION_RUN_TESTS", True),
             tavily_api_key=_s("TAVILY_API_KEY"),
             sandbox_timeout=_i("SANDBOX_TIMEOUT", 30),

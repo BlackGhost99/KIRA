@@ -48,6 +48,9 @@ def install_handlers():
         ctx.checkpoint(50)
         result['appareils'] = devices.cleanup()
         result['consolidation'] = consolidate.consolidate()
+        ctx.checkpoint(70)
+        from . import initiative
+        result['initiative'] = initiative.run()
         ctx.checkpoint(85)
         result['memory_index'] = memory.backfill(20)
         return result

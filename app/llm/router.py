@@ -79,7 +79,7 @@ class Router:
 
     def complete(self, system: list[str], messages: list[dict], tools: list[ToolSpec] | None = None,
                  tier: str = "default", max_tokens: int = 4096, purpose: str = "chat",
-                 private: bool = False) -> LLMResult:
+                 private: bool = False, prefer: str = "") -> LLMResult:
         active = self.active()
         if not active:
             raise LLMUnavailable("Aucun fournisseur configuré. Ajoutez ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY ou OPENROUTER_API_KEY.")
@@ -92,16 +92,22 @@ class Router:
             if not config.settings.llm_economy_allow_paid:
                 candidates = [p for p in candidates if p.cost_class() != "paid"]
             candidates.sort(key=lambda p: p.cost_class() == "paid")
+        if prefer:  # moteur choisi par Brice pour cette tâche : il passe en premier, les autres restent en secours
+            candidates.sort(key=lambda p: p.name != prefer)
+            if not any(p.name == prefer for p in candidates):
+                audit.log("engine_unavailable", {"wanted": prefer, "purpose": purpose})
         errors: list[str] = []
         budget_blocked = False
+        budget_reason = ""
         queue = [p for p in candidates if self._ready(p)]
         while queue:
             p = queue.pop(0)
             if p.cost_class() == "paid":
                 try:
-                    budget.check()
-                except BudgetExceeded:
+                    budget.check(purpose)
+                except BudgetExceeded as exc:
                     budget_blocked = True
+                    budget_reason = str(exc)
                     continue
             started = time.monotonic()
             try:
@@ -124,7 +130,7 @@ class Router:
                 audit.log("provider_failover", {"used": p.name, "failed": errors, "budget_blocked": budget_blocked, "purpose": purpose})
             return result
         if budget_blocked and not errors:
-            raise BudgetExceeded("Budget payant atteint ; aucun fournisseur gratuit compatible n'est disponible.")
+            raise BudgetExceeded((budget_reason or "Budget payant atteint") + " Aucun fournisseur gratuit compatible n'est disponible.")
         if errors and all("request_too_large" in error for error in errors):
             raise LLMUnavailable("Requête trop volumineuse pour les fournisseurs disponibles : réduisez le contexte envoyé. " + " | ".join(errors), errors)
         if candidates and not errors and all(not self._ready(p) for p in candidates):

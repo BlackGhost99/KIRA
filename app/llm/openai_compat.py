@@ -137,6 +137,15 @@ class OpenAICompatProvider(Provider):
                 args = {}
             calls.append(ToolCall(tc.get("id") or f"call_{i}", fn.get("name", ""), args if isinstance(args, dict) else {},
                                   tc.get("extra_content", {}) if self.name == "gemini" else {}))
+        refusal = msg.get("refusal")
+        if isinstance(refusal, str) and refusal.strip() and not msg.get("content") and not calls:
+            # Refus du fournisseur : on le dit tel quel à Brice (qui peut choisir un autre moteur), sans réessayer ailleurs en douce.
+            usage = data.get("usage") or {}
+            return LLMResult(
+                text=f"Le fournisseur {self.name} (modèle {model}) a refusé cette demande : {refusal.strip()}\n\n"
+                     "C'est une limite de ce moteur, pas de KIRA. Tu peux relancer la même demande avec un autre moteur de ton choix.",
+                tool_calls=[], input_tokens=int(usage.get("prompt_tokens", 0)), output_tokens=int(usage.get("completion_tokens", 0)),
+                provider=self.name, model=str(data.get("model") or model)[:200], stop_reason="refusal")
         if not isinstance(msg.get("content") or "", str) or (not msg.get("content") and not calls):
             raise LLMError(f"{self.name} : réponse vide ou invalide", provider=self.name)
         usage = data.get("usage") or {}

@@ -118,8 +118,11 @@ class GuardTests(AgentCase):
     def test_symlinks_cannot_escape(self):
         outside = os.path.join(self._tmp, "dehors")
         os.makedirs(outside)
-        Path(outside, "secret.txt").write_text("trop privé")
-        os.symlink(outside, self.path("lien"))
+        Path(outside, "secret.txt").write_text("trop privé", encoding="utf-8")
+        try:
+            os.symlink(outside, self.path("lien"))
+        except OSError as exc:  # Windows sans mode développeur : créer un lien symbolique demande un privilège
+            self.skipTest(f"liens symboliques non autorisés sur ce système : {exc}")
         os.symlink(os.path.join(outside, "secret.txt"), self.path("lien.txt"))
         self.assertIn("Hors des dossiers", self.run_refused("read_file", path=self.path("lien", "secret.txt")))
         self.assertIn("Hors des dossiers", self.run_refused("read_file", path=self.path("lien.txt")))
@@ -269,7 +272,7 @@ class FileActionTests(AgentCase):
         self.assertIn(entry["id"], buf.getvalue())
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(kc.main(["trash", "restore", entry["id"]]), 0)
-        self.assertEqual(Path(full).read_text(), "précieux")
+        self.assertEqual(Path(full).read_text(encoding="utf-8"), "précieux")
         self.assertEqual(self.core.trash.entries(), [])
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(kc.main(["trash", "restore", "../../etc"]), 2)  # identifiant invalide

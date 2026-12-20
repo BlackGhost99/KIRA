@@ -169,9 +169,13 @@ def run_tests(files: dict[str, str]) -> tuple[bool | None, str]:
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": str(tmp),
             "LANG": "C.UTF-8",
+            "PYTHONUTF8": "1",
             "KIRA_NESTED_TESTS": "1",
             "DATABASE_URL": f"sqlite:///{tmp}/test.db",
         }
+        if os.name == "nt":  # sans SYSTEMROOT, Python ne peut pas importer asyncio/socket sous Windows
+            env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
+            env["USERPROFILE"] = str(tmp)
         proc = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
             cwd=tmp, env=env, capture_output=True, text=True, timeout=240,

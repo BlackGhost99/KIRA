@@ -178,7 +178,7 @@ class Reply:
 
 
 def call(app, method: str, path: str, json_body=None, headers: dict | None = None, query: str = "",
-         raw_body: bytes | None = None) -> Reply:
+         raw_body: bytes | None = None, client: tuple = ("203.0.113.9", 5000)) -> Reply:
     body = raw_body if raw_body is not None else (json.dumps(json_body).encode("utf-8") if json_body is not None else b"")
     hdrs = {k.lower(): v for k, v in (headers or {}).items()}
     if body:
@@ -187,7 +187,7 @@ def call(app, method: str, path: str, json_body=None, headers: dict | None = Non
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method.upper(), "scheme": "http",
         "path": path, "raw_path": path.encode(), "query_string": query.encode(), "root_path": "",
-        "headers": [(k.encode(), v.encode()) for k, v in hdrs.items()], "client": ("203.0.113.9", 5000),
+        "headers": [(k.encode(), v.encode()) for k, v in hdrs.items()], "client": client,
         "server": ("testserver", 80),
     }
     sent: list[dict] = []

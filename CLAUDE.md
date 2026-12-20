@@ -6,8 +6,15 @@ KIRA est l'IA **personnelle** de Brice (Gabon) : un **partenaire / assistant / c
 (pas un « Cursor ») : la conversation d'abord, un ton chaleureux et direct, de l'initiative, du code seulement quand
 c'est utile ou demandé. Brice se dit moins à l'aise en physique : toujours partir de l'intuition, puis le formalisme.
 
-Hébergement cloud (le PC de Brice est trop faible) : GitHub → Render (Docker) + Supabase (PostgreSQL), pilotable au
-téléphone. Aucun fournisseur d'IA n'est indispensable : le routeur bascule automatiquement.
+**Décision du 17/12/2026 : KIRA tourne d'abord EN LOCAL** sur le PC de Brice (`python scripts/kira_local.py`), qui appelle les
+API d'IA par Internet ; moteur immédiat = OpenAI, modèle maison (Kaggle) à long terme. Données (base SQLite, `.env`, journal)
+dans `%LOCALAPPDATA%\KIRA`, hors du dépôt et de OneDrive. Render/Supabase restent possibles plus tard (pas prioritaire).
+KIRA est « astrale » : pas de chatbot ni de site à ouvrir. Présence = `astral/kira_astral.py` (voix Windows + notification,
+lit la boîte d'envoi `app/outbox.py` par `/api/astral/next`, jeton `ASTRAL_TOKEN`, boucle locale seulement), plus l'application
+Android `android/` (Java, sans bibliothèque ; appairée comme un appareil `kdev_…`, elle relève `/api/device/outbox`, urgent et utile
+seulement ; chaque destinataire reçoit chaque message une fois). Le panneau web reste un panneau de contrôle.
+Build Android : `cd android && gradle testDebugUnitTest assembleDebug` (Gradle 9.5 déjà en cache, AGP 8.13.2, SDK 35, Java 17).
+Aucun fournisseur d'IA n'est indispensable : le routeur bascule automatiquement ; `engine` dans `/api/chat` force un moteur.
 
 ## Principes non négociables (app/principles.py)
 1. Souveraineté du propriétaire : Brice décide, KIRA propose.
@@ -76,13 +83,27 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
 - Règles : test jamais utilisé pour choisir des poids ; questions des sondes (`conversation_eval.SUITE`) exclues
   des données ; échecs conservés dans les rapports ; budget 0 € ; tests sans réseau ni GPU.
 
+## Autonomie, coût et initiative
+- Budgets (`app/budget.py`, protégé) : `DAILY_TOKEN_BUDGET` (total), `AUTONOMY_TOKEN_BUDGET` (veille, mémoire nocturne, évolution,
+  évaluations, initiative : quand il est atteint l'autonomie s'arrête, la conversation continue), `DAILY_BUDGET_USD` (estimation
+  à partir de `LLM_PRICES`, jamais de prix inventé : modèle sans prix = jetons « non chiffrés »). `purpose="image"` : `IMAGE_DAILY_LIMIT`.
+- `app/initiative.py` (tâche nocturne, dans `daily`) : rappels sans IA ; un seul petit appel `purpose="initiative"` si un problème se
+  répète (comptages seulement, jamais le contenu des conversations) ; au plus une proposition de code par `INITIATIVE_CODE_EVERY_DAYS`
+  jours, jamais appliquée sans l'accord de Brice (principe 3).
+- Un refus explicite du fournisseur est rapporté tel quel à Brice (`stop_reason="refusal"`), jamais renvoyé en douce à un autre moteur.
+- Windows : `sandbox.py` et `evolution.py` passent `SYSTEMROOT` et UTF-8 aux sous-processus (sinon `import asyncio` échoue).
+
 ## Commandes
 ```bash
 python -m unittest discover -s tests -t .      # toute la suite (≈ 50 s : l'évolution relance la suite sur une copie)
 python -m unittest tests.test_api              # un module
 python -m unittest discover -s research/kira_model/tests   # laboratoire (environnement à part : torch + tokenizers)
 python scripts/dev_demo.py                     # démo sans clé d'API, mot de passe « demo », port 8765 (relie une machine de démo)
-uvicorn app.main:app --reload                  # serveur local (lit .env)
+python scripts/kira_local.py                   # serveur local réel (données dans %LOCALAPPDATA%\KIRA) ; `init`, `status`, `install-autostart`
+python astral/kira_astral.py test              # annonce d'essai (notification + voix Windows)
+python scripts/kira_local.py pair-code         # code d'appairage de l'application Android
+python scripts/compare_models.py --dry-run     # compare les modèles OpenAI sur des questions réelles (clé requise, plafond --max-usd)
+uvicorn app.main:app --reload                  # serveur de développement (lit .env)
 ```
 
 ## Carte rapide
