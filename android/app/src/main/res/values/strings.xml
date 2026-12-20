@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KIRA</string>
+    <string name="channel_service">Présence de KIRA</string>
+    <string name="channel_urgent">KIRA : urgent</string>
+    <string name="channel_useful">KIRA : utile</string>
+</resources>

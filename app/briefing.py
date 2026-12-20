@@ -1,7 +1,7 @@
 """Accueil de KIRA : bilan du jour, ce qu'il a appris, et de quoi reprendre la conversation."""
 from __future__ import annotations
 
-from . import config, memory, veille
+from . import config, initiative, memory, outbox, veille
 from .db import get_db
 from .textutil import clip, local_now
 
@@ -48,5 +48,7 @@ def build() -> dict:
             "last_run": get_db().kv_get("veille_last_run") or None,
         },
         "known": len(memory.profile(1000)),
+        "ideas": initiative.ideas(),
+        "outbox_new": outbox.count_new(),
         "suggestions": suggestions(prof, last["title"] if last else None),
     }

@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import VERSION, agent, audit, auth, briefing, budget, config, consolidate, devices, evolution, files, jobs, memory, veille
+from . import VERSION, agent, audit, auth, briefing, budget, config, consolidate, devices, evolution, files, jobs, memory, outbox, veille
 from .db import get_db, jload, now_iso
 from .llm import get_router
 from .tools import specs as tool_specs
@@ -104,6 +104,19 @@ def _require_cron(request: Request) -> None:
     raise ApiError(401, "Jeton de tâche planifiée invalide.")
 
 
+def _require_astral(request: Request) -> None:
+    """Programme « astral » du PC : jeton dédié ET connexion venue de la machine elle-même (jamais depuis Internet)."""
+    import hmac
+    expected = config.settings.astral_token
+    if not expected:
+        raise ApiError(503, "ASTRAL_TOKEN n'est pas configuré.")
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1") or request.headers.get("x-forwarded-for"):
+        raise ApiError(403, "Réservé à la machine locale.")
+    if not hmac.compare_digest(request.headers.get("x-astral-token", "").encode(), expected.encode()):
+        raise ApiError(401, "Jeton astral invalide.")
+
+
 def _require_recent(ctx: Ctx) -> None:
     if not auth.recent_confirmation(ctx.owner_session):
         raise ApiError(428, "Confirmez votre mot de passe pour cette action.")
@@ -143,6 +156,8 @@ def endpoint(fn: Callable[[Ctx], object], access: str = "owner", body_limit: int
                 await run_in_threadpool(_require_owner, request)
             elif access == "cron":
                 await run_in_threadpool(_require_cron, request)
+            elif access == "astral":
+                await run_in_threadpool(_require_astral, request)
             elif access == "device":
                 device = await run_in_threadpool(_require_device, request)  # lit la base : hors de la boucle d'événements
             body: dict = {}
@@ -353,6 +368,9 @@ def h_chat(ctx: Ctx):
     if tier not in ("default", "deep"):
         tier = "default"
     conversation_id = ctx.body.get("conversation_id") or None
+    engine = ctx.body.get("engine") or ""
+    if engine and engine not in {p.name for p in get_router().providers}:
+        raise ApiError(400, "Moteur inconnu : " + str(engine)[:40])
 
     # Le tour tourne dans son propre thread : si le téléphone coupe la connexion (écran verrouillé, tunnel),
     # la réponse est quand même terminée et enregistrée. Le flux ne fait que la relayer.
@@ -360,7 +378,7 @@ def h_chat(ctx: Ctx):
 
     def work() -> None:
         try:
-            for event in agent.run_turn(conversation_id, message, tier, ctx.body.get("project_id") or None):
+            for event in agent.run_turn(conversation_id, message, tier, ctx.body.get("project_id") or None, engine):
                 events.put(event)
         except Exception as exc:  # noqa: BLE001
             audit.log("chat_stream_error", {"error": f"{type(exc).__name__}: {exc}"[:300]})
@@ -773,6 +791,54 @@ def h_briefing(ctx: Ctx):
     return briefing.build()
 
 
+def h_astral_next(ctx: Ctx):
+    return {"messages": outbox.claim("pc", ctx.int_query("limit", 5, 1, 20))}
+
+
+def h_device_outbox(ctx: Ctx):
+    """Téléphone appairé : reçoit ce que KIRA a à dire (urgent et utile seulement) ; la relève sert aussi de signe de vie."""
+    devices.touch(ctx.device)
+    return {"messages": outbox.claim(f"device:{ctx.device['id']}", ctx.int_query("limit", 5, 1, 20), levels=("urgent", "useful")),
+            "paused": devices.global_paused()}
+
+
+def h_device_chat(ctx: Ctx):
+    """Téléphone appairé : parle à KIRA (même agent et même mémoire que sur le PC) et reçoit sa réponse en texte.
+    Réservé à un appareil appairé (jeton révocable) ; chaque échange est tracé dans le journal."""
+    message = ctx.text("message", 4000)
+    conversation_id = ctx.body.get("conversation_id") or None
+    devices.touch(ctx.device)
+    audit.log("device_chat", {"device": ctx.device["id"], "chars": len(message)}, actor=f"device:{ctx.device['id']}")
+    reply, conv_id, failure = "", conversation_id, ""
+    for event in agent.run_turn(conversation_id, message, "default", None, ""):
+        kind = event.get("type")
+        if kind == "conversation":
+            conv_id = event.get("id")
+        elif kind == "message":
+            reply = event.get("content", "")
+        elif kind == "error":
+            failure = event.get("message", "Erreur.")
+    if not reply:
+        raise ApiError(502, failure or "KIRA n'a pas pu répondre.")
+    return {"reply": reply, "conversation_id": conv_id}
+
+
+def h_outbox_list(ctx: Ctx):
+    return {"messages": outbox.recent(ctx.int_query("limit", 30, 1, 200)), "new": outbox.count_new()}
+
+
+def h_outbox_say(ctx: Ctx):
+    level = ctx.body.get("level", "useful")
+    mid = outbox.add(ctx.text("title", 200), ctx.text("body", 1500), level if level in outbox.LEVELS else "useful", "owner")
+    return {"id": mid, "deduplicated": mid is None}
+
+
+def h_outbox_dismiss(ctx: Ctx):
+    if not outbox.dismiss(ctx.id()):
+        raise ApiError(404, "Message introuvable.")
+    return {"ok": True}
+
+
 def h_health(ctx: Ctx):
     return {"ok": True, "version": VERSION}
 
@@ -794,6 +860,10 @@ def routes() -> list[Route]:
         r("/api/auth/me", h_me, ["GET"]),
         r("/api/status", h_status, ["GET"]),
         r("/api/briefing", h_briefing, ["GET"]),
+        r("/api/astral/next", h_astral_next, ["GET"], "astral"),
+        r("/api/outbox", h_outbox_list, ["GET"]),
+        r("/api/outbox", h_outbox_say, ["POST"]),
+        r("/api/outbox/{id:int}/dismiss", h_outbox_dismiss, ["POST"]),
         r("/api/conversations", h_conversations, ["GET"]),
         r("/api/conversations/{id}", h_conversation_messages, ["GET"]),
         r("/api/conversations/{id}", h_conversation_patch, ["PATCH"]),
@@ -834,6 +904,8 @@ def routes() -> list[Route]:
         Route("/api/core/pair", endpoint(h_core_pair, "none", DEVICE_BODY_LIMIT), methods=["POST"]),
         Route("/api/core/poll", endpoint(h_core_poll, "device"), methods=["POST"]),
         Route("/api/core/ping", endpoint(h_core_ping, "device"), methods=["POST"]),
+        Route("/api/device/outbox", endpoint(h_device_outbox, "device"), methods=["GET"]),
+        Route("/api/device/chat", endpoint(h_device_chat, "device"), methods=["POST"]),
         Route("/api/core/result", endpoint(h_core_result, "device", RESULT_BODY_LIMIT), methods=["POST"]),
         r("/core/kira_core.py", h_core_agent, ["GET"], "none"),
         r("/api/audit", h_audit, ["GET"]),

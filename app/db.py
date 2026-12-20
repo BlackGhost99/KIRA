@@ -127,6 +127,16 @@ SCHEMA = [
         output_tokens INTEGER NOT NULL DEFAULT 0,
         purpose TEXT NOT NULL DEFAULT 'chat')""",
     "CREATE INDEX IF NOT EXISTS ix_llm_usage_day ON llm_usage(day)",
+    """CREATE TABLE IF NOT EXISTS outbox (
+        id {PK},
+        ts TEXT NOT NULL,
+        level TEXT NOT NULL DEFAULT 'useful',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'new',
+        seen_by TEXT NOT NULL DEFAULT '')""",
+    "CREATE INDEX IF NOT EXISTS ix_outbox_status ON outbox(status)",
     """CREATE TABLE IF NOT EXISTS audit (
         id {PK},
         ts TEXT NOT NULL,

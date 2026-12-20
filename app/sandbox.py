@@ -106,14 +106,19 @@ def run_python(code: str, timeout: int | None = None) -> dict:
             "PYTHONIOENCODING": "utf-8",
             "OPENBLAS_NUM_THREADS": "1",
             "OMP_NUM_THREADS": "1",
+            "PYTHONUTF8": "1",
         }
+        if os.name == "nt":  # sans SYSTEMROOT, numpy/socket ne s'importent pas sous Windows
+            env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
+            env["TEMP"] = env["TMP"] = tmp
         kwargs: dict = {}
         if os.name == "posix":
             kwargs["start_new_session"] = True
             if hasattr(os, "geteuid") and os.geteuid() == 0:
                 kwargs.update(user=NOBODY, group=NOBODY, extra_groups=[])
         proc = subprocess.Popen(
-            [sys.executable, "-I", os.path.join(tmp, "main.py")],
+            # -I ignore PYTHONIOENCODING : -X utf8 impose l'UTF-8 aussi sous Windows.
+            [sys.executable, "-I", "-X", "utf8", os.path.join(tmp, "main.py")],
             cwd=tmp,
             env=env,
             stdin=subprocess.DEVNULL,
