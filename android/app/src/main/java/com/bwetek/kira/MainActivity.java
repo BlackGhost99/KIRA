@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
 
         root.addView(text("KIRA", 28, true));
         root.addView(text("Je reste en arrière-plan et je te parle quand j'ai quelque chose à te dire. "
-                + "Tu peux aussi me parler : touche « Parler à KIRA ». Ici, on m'appaire et on règle ma voix.", 15, false));
+                + "Tu me parles sans toucher l'écran : dis « Kira, … ». Ici, on m'appaire et on règle ma voix.", 15, false));
         status = text(prefs.status(), 16, true);
         root.addView(status);
 
@@ -117,13 +117,32 @@ public final class MainActivity extends Activity {
         pause.setChecked(prefs.paused());
         pause.setOnCheckedChangeListener((b, on) -> {
             prefs.setPaused(on);
-            if (on) AstralService.stop(this);
-            else AstralService.start(this);
+            if (on) {
+                AstralService.stop(this);
+                ListenService.stop(this);
+            } else {
+                AstralService.start(this);
+                ListenService.start(this);
+            }
         });
         quiet = new EditText(this);
         quiet.setHint("Heures calmes, ex. 22-7 (sans voix)");
         quiet.setText(prefs.quiet());
-        settingsBox.addView(button("Parler à KIRA", v -> startActivity(new Intent(this, ChatActivity.class))));
+        settingsBox.addView(button("Voir la discussion", v -> startActivity(new Intent(this, ChatActivity.class))));
+        Switch listen = new Switch(this);
+        listen.setText("Écoute mains libres : dis « Kira… » (micro ouvert)");
+        listen.setChecked(prefs.listen());
+        listen.setOnCheckedChangeListener((b, on) -> {
+            prefs.setListen(on);
+            if (on) startActivity(new Intent(this, ChatActivity.class));  // demande le micro puis lance l'écoute
+            else ListenService.stop(this);
+        });
+        settingsBox.addView(listen);
+        Switch greet = new Switch(this);
+        greet.setText("Répondre aussi à « bonjour », « salut »… (sans dire Kira)");
+        greet.setChecked(prefs.greet());
+        greet.setOnCheckedChangeListener((b, on) -> prefs.setGreet(on));
+        settingsBox.addView(greet);
         settingsBox.addView(voice);
         settingsBox.addView(pause);
         settingsBox.addView(quiet);

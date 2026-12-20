@@ -9,7 +9,7 @@ from tests.helpers import KiraTestCase, call
 
 
 def fake_turn(conversation_id, text, tier, project_id, engine):
-    yield {"type": "conversation", "id": 7, "title": "t"}
+    yield {"type": "conversation", "id": conversation_id or "9d0c514461a046898c5baba9c7bf7933", "title": "t"}
     yield {"type": "status", "tool": "x", "text": "…"}
     yield {"type": "message", "id": 1, "content": "Bonjour Brice : " + text}
 
@@ -27,7 +27,10 @@ class DeviceChatTests(KiraTestCase):
         with mock.patch("app.agent.run_turn", fake_turn):
             r = self.chat({"message": "salut"})
         self.assertEqual(r.status, 200)
-        self.assertEqual(r.json(), {"reply": "Bonjour Brice : salut", "conversation_id": 7})
+        self.assertEqual(r.json(), {"reply": "Bonjour Brice : salut", "conversation_id": "9d0c514461a046898c5baba9c7bf7933"})
+        with mock.patch("app.agent.run_turn", fake_turn):  # le tour suivant renvoie l'identifiant texte reçu
+            again = self.chat({"message": "et ensuite", "conversation_id": "9d0c514461a046898c5baba9c7bf7933"})
+        self.assertEqual(again.json()["conversation_id"], "9d0c514461a046898c5baba9c7bf7933")
 
     def test_exchange_is_audited_without_the_content(self):
         with mock.patch("app.agent.run_turn", fake_turn):

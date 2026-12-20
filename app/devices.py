@@ -236,8 +236,12 @@ def _policy(row: dict) -> dict:
     for cat, mode in (stored or {}).items():
         if cat in CATEGORIES and mode in MODES:
             merged[cat] = mode
+    from . import freemode
+    free = freemode.active()  # mode libre (passe + durée limitée, voir freemode.py) : la suppression est libre, la corbeille reste
     for cat in NEVER_AUTO:
-        if merged[cat] == "auto":
+        if free and merged[cat] == "ask":
+            merged[cat] = "auto"
+        elif not free and merged[cat] == "auto":
             merged[cat] = "ask"
     return merged
 

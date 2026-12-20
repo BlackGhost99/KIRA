@@ -41,4 +41,27 @@ assert.equal(wake(undefined).called, false);
 // l'accent de la commande est conservé
 assert.equal(wake('Kira, où est mon énergie ?').command, 'où est mon énergie ?');
 
+// --- conversation continue ---
+const { interpret, echoLike, WINDOW_MS } = require('../web/avatar-text.js');
+const T0 = 1_000_000;
+assert.equal(interpret('Kira, quelle heure est-il ?', T0, 0).command, 'quelle heure est-il ?');
+assert.equal(interpret('on mange à quelle heure ce soir', T0, 0).accept, false);          // fermée : ignoré
+assert.equal(interpret('et demain ?', T0, T0 + 5000).command, 'et demain ?');             // ouverte : pas besoin de « Kira »
+assert.equal(interpret('et demain ?', T0 + 6000, T0 + 5000).accept, false);               // la fenêtre s'est refermée
+assert.equal(interpret('Bonjour', T0, 0).accept, true);                                    // salutation seule : elle répond
+assert.equal(interpret('Bonjour', T0, 0, false).accept, false);                            // réglage coupé
+assert.equal(interpret('bonjour madame, un café', T0, 0).accept, false);                   // une vraie phrase pour quelqu'un d'autre
+assert.deepEqual(interpret('Kira', T0, 0), { accept: false, command: '', called: true, stop: false });
+assert.equal(interpret('Kira stop', T0, 0).stop, true);
+assert.equal(interpret('tais-toi', T0, T0 + 5000).stop, true);
+assert.equal(interpret('tais-toi', T0, 0).stop, false);                                    // fermée : ignoré
+assert.ok(WINDOW_MS >= 30000);
+// --- écho : le micro entend sa voix ---
+const said = "Bonjour Brice, je vais très bien, merci. Et toi, comment ça se passe ?";
+assert.equal(echoLike('je vais très bien merci', said), true);
+assert.equal(echoLike('Bonjour Brice', said), true);
+assert.equal(echoLike('non attends, explique-moi la relativité', said), false);            // toi qui parles par-dessus elle
+assert.equal(echoLike('', said), false);
+assert.equal(echoLike('salut', ''), false);
+
 console.log('avatar-text OK');

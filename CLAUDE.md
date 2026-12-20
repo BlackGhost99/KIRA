@@ -93,6 +93,18 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
 - Un refus explicite du fournisseur est rapporté tel quel à Brice (`stop_reason="refusal"`), jamais renvoyé en douce à un autre moteur.
 - Windows : `sandbox.py` et `evolution.py` passent `SYSTEMROOT` et UTF-8 aux sous-processus (sinon `import asyncio` échoue).
 
+## Contrôle total, mode libre et interrupteur (décision de Brice, 20/12/2026)
+- `scripts/kira_local.py accept-control` : licence de contrôle, accordée par Brice lui-même au terminal (mot de passe demandé, jamais
+  automatisé) : tous les pouvoirs des appareils appairés passent « auto », sauf la suppression.
+- **Mode libre** (`app/freemode.py`) : coupé par défaut ; `set-passphrase` (passe haché scrypt), `free-on [--hours N]` (max 72 h, passe +
+  mot de passe), il se referme seul. En mode libre seulement, `fs_delete` devient « libre » (`devices._policy`) ; la corbeille reste, le
+  contenu venu du web force toujours « ask », et `set_policy` refuse toujours de fixer la suppression à « auto » à demeure.
+- **Interrupteur** : `kira_local.py kill` (aussi le raccourci bureau « KIRA - ARRET », Ctrl+Alt+K, créé par `install-killswitch`) : ferme le
+  mode libre, pause générale des appareils, pause locale du cœur ; sans mot de passe, depuis la machine seulement (`/api/freemode/kill`,
+  jeton astral + boucle locale). `resume` reprend (mot de passe demandé).
+- Le serveur écoute sur l'adresse Tailscale ET sur 127.0.0.1 : le cœur n'accepte le HTTP simple que sur l'adresse locale (n'utilise pas
+  `KIRA_CORE_ALLOW_HTTP`). Changer `OWNER_PASSWORD` demande de redémarrer le serveur.
+
 ## Commandes
 ```bash
 python -m unittest discover -s tests -t .      # toute la suite (≈ 50 s : l'évolution relance la suite sur une copie)

@@ -10,10 +10,13 @@
   const S = {
     state: "idle",       // idle | listening | thinking | speaking | paused
     muted: false,        // voix coupée : sous-titres seulement
-    wakeMode: false,     // écoute en continu : on attend « Kira »
+    mic: true,           // le micro reste ouvert en permanence (Espace le coupe / le rouvre)
     rec: null,           // reconnaissance vocale en cours
-    recWanted: false,    // faut-il (re)lancer l'écoute quand elle s'arrête ?
-    oneShot: false,      // écoute une seule phrase, sans mot d'appel
+    utter: "",           // ce que tu es en train de dire
+    turnTimer: null,     // silence qui marque la fin de ta phrase
+    openUntil: 0,        // jusqu'à quand la conversation reste ouverte (plus besoin de dire « Kira »)
+    spoken: "",          // ce que KIRA est en train de dire (pour ne pas s'entendre elle-même)
+    spokeEnd: 0,         // quand elle a fini de parler
     convId: null,
     abort: null,
     mouth: 0,            // ouverture visée 0..1
@@ -58,7 +61,7 @@
       if (!res.ok) throw new Error(data.error || "Connexion impossible.");
       $("#pw").value = "";
       $("#login").hidden = true;
-      greet();
+      startConversation();
     } catch (err) {
       $("#login-error").textContent = err instanceof TypeError ? "Impossible de joindre KIRA." : err.message;
     }
@@ -66,7 +69,8 @@
 
   async function ask(text) {
     stopSpeaking();
-    pauseListening();
+    if (S.abort) S.abort.abort();            // une nouvelle question remplace celle qui était en cours
+    S.openUntil = Date.now() + T.WINDOW_MS;
     caption(text);
     setState("thinking");
     hint("");
@@ -121,7 +125,6 @@
     caption(message);
     hint("");
     setState("idle");
-    resumeListening();
   }
 
   // ---------- voix de KIRA ----------
@@ -132,97 +135,113 @@
     return voices.sort((a, b) => rank(a) - rank(b))[0] || null;
   }
   if (synth) synth.addEventListener("voiceschanged", () => { S.voice = pickVoice(); });
-
   function say(markdown) {
     const { spoken, truncated, skipped } = T.cleanForSpeech(markdown);
     caption(String(markdown || "").trim());
     hint(truncated ? "Je n'ai dit que le début : le reste est écrit." : skipped ? "Le code ou le tableau est écrit, pas dit." : "");
-    if (S.muted || !synth || !spoken) { setState("idle"); resumeListening(); return; }
+    if (S.muted || !synth || !spoken) { setState("idle"); S.openUntil = Date.now() + T.WINDOW_MS; return; }
     const u = new SpeechSynthesisUtterance(spoken);
     u.lang = "fr-FR";
     u.voice = S.voice || pickVoice();
     u.rate = 1.03;
     u.onstart = () => setState("speaking");
     u.onboundary = () => { S.mouth = 1; };
-    u.onend = u.onerror = () => { S.mouth = 0; if (S.state === "speaking" || S.state === "thinking") setState("idle"); resumeListening(); };
+    u.onend = () => { finishSpeaking(); };
+    u.onerror = (e) => {
+      finishSpeaking();
+      if (e && e.error === "not-allowed") hint("Clique une fois dans la fenêtre pour que je puisse parler.");
+    };
+    S.spoken = spoken;
     setState("speaking");
     synth.cancel();
     synth.speak(u);
   }
-
+  function finishSpeaking() {
+    S.mouth = 0;
+    S.spokeEnd = Date.now();
+    S.openUntil = Date.now() + T.WINDOW_MS;   // la conversation reste ouverte : tu peux répondre sans dire « Kira »
+    if (S.state === "speaking" || S.state === "thinking") setState(S.mic ? "listening" : "idle");
+    if (S.mic) hint("Je t'écoute.");
+  }
   function stopSpeaking() {
     if (synth) synth.cancel();
     S.mouth = 0;
   }
-
-  // ---------- écoute ----------
-  function listen(oneShot) {
-    if (!SR) { hint("Ce navigateur ne sait pas écouter. Utilise Edge ou Chrome, ou écris avec Entrée."); return; }
-    S.oneShot = !!oneShot;
-    S.recWanted = true;
-    startRec();
+  // La voix des navigateurs exige un premier geste de ta part : le premier clic ou la première touche la débloque.
+  let unlocked = false;
+  function unlockVoice() {
+    if (unlocked || !synth) return;
+    unlocked = true;
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (e) { /* ignoré */ }
   }
+  window.addEventListener("pointerdown", unlockVoice, { once: true });
+  window.addEventListener("keydown", unlockVoice, { once: true });
 
+  // ---------- écoute (toujours ouverte, dans les deux sens) ----------
+  // Le micro ne se coupe jamais pendant qu'elle réfléchit ou parle : si tu parles par-dessus elle, elle se tait et t'écoute.
   function startRec() {
-    if (S.rec || !S.recWanted) return;
+    if (S.rec || !S.mic || !SR || S.state === "paused" || !$("#login").hidden) return;
     const rec = new SR();
     rec.lang = "fr-FR";
     rec.continuous = true;
     rec.interimResults = true;
     S.rec = rec;
     rec.onstart = () => {
-      if (S.state === "idle" || S.state === "listening") setState("listening");
-      hint(S.oneShot ? "Je t'écoute…" : "Dis « Kira » pour m'appeler.");
+      if (S.state === "idle") setState("listening");
+      if (!S.spoken || S.state === "listening") hint("Je t'écoute : dis « Kira » ou « bonjour ».");
     };
     rec.onresult = (e) => {
-      let finalText = "", interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const part = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += part; else interim += part;
+      let text = "", final = false;
+      for (let i = 0; i < e.results.length; i++) {
+        text += e.results[i][0].transcript + " ";
+        final = e.results[i].isFinal;
       }
-      if (S.oneShot && interim) caption(interim);
-      if (!finalText.trim()) return;
-      handleHeard(finalText.trim());
+      text = text.trim();
+      if (!text) return;
+      const now = Date.now();
+      const talking = S.state === "speaking";
+      // Sa propre voix captée par le micro : on l'ignore (casque conseillé pour une vraie conversation).
+      if ((talking || now - S.spokeEnd < 1500) && T.echoLike(text, S.spoken)) return;
+      if (talking && text.length >= 3) { stopSpeaking(); setState("listening"); }   // tu coupes la parole : elle s'arrête
+      S.utter = text;
+      if (S.state !== "thinking") caption(text);
+      clearTimeout(S.turnTimer);
+      S.turnTimer = setTimeout(submitUtter, final ? 150 : 1000);                    // une seconde de silence = fin de ta phrase
     };
     rec.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        S.recWanted = false;
+        S.mic = false;
+        pressed("#btn-mic", true);
         hint("Le micro est refusé : autorise-le dans les réglages du navigateur.");
-        pressed("#btn-mic", false); pressed("#btn-wake", false);
-        S.wakeMode = false;
       } else if (e.error === "network") {
-        S.recWanted = false;
         hint("La reconnaissance vocale du navigateur a besoin d'Internet.");
       }
     };
     rec.onend = () => {
       S.rec = null;
-      if (S.recWanted) setTimeout(startRec, 250); // le navigateur coupe après un silence : on relance
-      else if (S.state === "listening") setState("idle");
+      if (S.mic) setTimeout(startRec, 250);    // le navigateur coupe après un silence : on relance aussitôt
     };
     try { rec.start(); } catch (err) { S.rec = null; }
   }
-
-  function pauseListening() {
-    S.recWanted = false;
-    if (S.rec) { try { S.rec.abort(); } catch (e) { /* déjà arrêtée */ } S.rec = null; }
+  function restartRec() {
+    if (S.rec) { try { S.rec.abort(); } catch (e) { /* déjà arrêtée */ } }   // repart d'une liste de résultats vide
   }
-
-  function resumeListening() {
-    pressed("#btn-mic", false);
-    if (S.wakeMode) { listen(false); }
+  function submitUtter() {
+    const text = S.utter.trim();
+    S.utter = "";
+    restartRec();
+    if (!text) return;
+    const r = T.interpret(text, Date.now(), S.openUntil);
+    if (r.stop) { stopSpeaking(); stopRequest(); setState(S.mic ? "listening" : "idle"); caption(""); return; }
+    if (r.accept) { ask(r.command); return; }
+    if (r.called) {                              // « Kira » tout seul
+      S.openUntil = Date.now() + T.WINDOW_MS;
+      say("Oui ?");
+      return;
+    }
+    if (S.state === "listening") caption("");    // pas pour moi : je ne retiens rien
   }
-
-  function handleHeard(text) {
-    if (S.oneShot) { S.oneShot = false; ask(text); return; }
-    const w = T.wake(text);
-    if (!w.called) return;                       // en continu, on ignore tout ce qui ne m'appelle pas
-    if (w.command) { ask(w.command); return; }
-    stopSpeaking();
-    caption("Je t'écoute.");
-    S.oneShot = true;                            // « Kira » seul : la phrase suivante est pour moi
-    setState("listening");
-  }
+  function stopRequest() { if (S.abort) S.abort.abort(); }
 
   // ---------- animation du visage ----------
   const el = {
@@ -273,17 +292,10 @@
 
   // ---------- commandes ----------
   function toggleMic() {
-    if (S.state === "paused") return;
-    if (S.recWanted && S.oneShot) { pauseListening(); pressed("#btn-mic", false); setState("idle"); hint(""); return; }
-    stopSpeaking();
-    pauseListening();
-    pressed("#btn-mic", true);
-    listen(true);
-  }
-  function toggleWake() {
-    S.wakeMode = !S.wakeMode;
-    pressed("#btn-wake", S.wakeMode);
-    if (S.wakeMode) listen(false); else { pauseListening(); setState("idle"); hint(""); }
+    S.mic = !S.mic;
+    pressed("#btn-mic", !S.mic);
+    if (S.mic) { hint("Je t'écoute."); startRec(); setState("listening"); }
+    else { restartRec(); stopSpeaking(); setState("idle"); hint("Micro coupé : Espace pour me rouvrir l'oreille."); }
   }
   function toggleMute() {
     S.muted = !S.muted;
@@ -293,28 +305,26 @@
   }
   function stopAll() {
     stopSpeaking();
-    if (S.abort) S.abort.abort();
-    pauseListening();
-    pressed("#btn-mic", false);
-    setState("idle");
+    stopRequest();
+    S.utter = "";
+    setState(S.mic ? "listening" : "idle");
     hint("");
-    if (S.wakeMode) listen(false);
   }
   function openTyped() { $("#typed").hidden = false; $("#typed-input").focus(); }
   function closeTyped() { $("#typed").hidden = true; $("#typed-input").value = ""; }
-
-  function greet() {
+  function startConversation() {
     caption("");
-    hint(SR ? "Espace pour parler · Écoute pour m'appeler par mon nom · Entrée pour écrire" : "Entrée pour écrire (l'écoute demande Edge ou Chrome).");
+    if (!SR) { hint("Ce navigateur ne sait pas écouter. Utilise Edge ou Chrome, ou écris avec Entrée."); return; }
+    setState("listening");
+    hint("Je t'écoute : dis « Kira » ou « bonjour ».");
+    startRec();
   }
-
   async function init() {
     $("#login").addEventListener("submit", onLogin);
     $("#btn-mic").addEventListener("click", toggleMic);
-    $("#btn-wake").addEventListener("click", toggleWake);
     $("#btn-mute").addEventListener("click", toggleMute);
     $("#btn-stop").addEventListener("click", stopAll);
-    $("#face").addEventListener("click", toggleMic);
+    $("#face").addEventListener("click", stopAll);
     $("#typed").addEventListener("submit", (e) => {
       e.preventDefault();
       const v = $("#typed-input").value.trim();
@@ -331,8 +341,7 @@
     });
     S.voice = pickVoice();
     requestAnimationFrame(frame);
-    if (await ensureLogin()) greet();
+    if (await ensureLogin()) startConversation();
   }
-
   init();
 })();

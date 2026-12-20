@@ -15,6 +15,10 @@ final class Prefs {
     String token() { return sp.getString("token", ""); }
     boolean paired() { return !server().isEmpty() && !token().isEmpty(); }
     boolean voice() { return sp.getBoolean("voice", true); }
+    boolean listen() { return sp.getBoolean("listen", true); }
+    void setListen(boolean on) { sp.edit().putBoolean("listen", on).apply(); }
+    boolean greet() { return sp.getBoolean("greet", true); }
+    void setGreet(boolean on) { sp.edit().putBoolean("greet", on).apply(); }
     boolean paused() { return sp.getBoolean("paused", false); }
     String quiet() { return sp.getString("quiet", "22-7"); }
     String status() { return sp.getString("status", "Pas encore appairé."); }

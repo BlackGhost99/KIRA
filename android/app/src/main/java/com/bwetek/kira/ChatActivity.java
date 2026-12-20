@@ -8,9 +8,6 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
@@ -21,12 +18,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-
 /**
- * Parler à KIRA depuis le téléphone : un gros bouton « Parler » (reconnaissance vocale d'Android, en français), une zone
- * pour écrire si tu préfères, et la réponse est lue à voix haute avec la voix du téléphone. Même agent et même mémoire
- * que sur le PC (le serveur tourne chez toi, joint par Tailscale).
+ * Ce que KIRA et toi vous êtes dit. On ne parle pas ici avec un bouton : le service d'écoute entend « Kira, … » tout seul
+ * (voir {@link ListenService}). Cet écran affiche l'échange et permet d'écrire quand on ne peut pas parler.
  */
 public final class ChatActivity extends Activity {
     private static final int REQ_MIC = 7;
@@ -34,14 +28,25 @@ public final class ChatActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Prefs prefs;
     private Announcer announcer;
-    private SpeechRecognizer recognizer;
     private TextView log;
     private TextView state;
     private ScrollView scroll;
     private EditText input;
-    private Button talk;
-    private boolean listening;
     private boolean busy;
+    private String shown = "";
+
+    private final Runnable refresh = new Runnable() {
+        @Override
+        public void run() {
+            String t = Transcript.text();
+            if (!t.equals(shown)) {
+                shown = t;
+                log.setText(t);
+                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            }
+            ui.postDelayed(this, 1200);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -49,14 +54,33 @@ public final class ChatActivity extends Activity {
         prefs = new Prefs(this);
         announcer = new Announcer(this);
         buildScreen();
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizer.setRecognitionListener(new Listener());
-        } else {
-            talk.setEnabled(false);
-            setState("La reconnaissance vocale n'est pas disponible sur ce téléphone : écris ton message.");
+        startListening();
+    }
+
+    private void startListening() {
+        if (!prefs.paired()) {
+            state.setText("Ce téléphone n'est pas appairé : ouvre les réglages.");
+            return;
         }
-        if (!prefs.paired()) setState("Ce téléphone n'est pas appairé : ouvre les réglages.");
+        if (!prefs.listen() || prefs.paused()) {
+            state.setText(prefs.paused() ? "En pause : je me tais (réglages)." : "L'écoute est coupée (réglages). Tu peux écrire.");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        ListenService.start(this);
+        AstralService.start(this);
+        state.setText("Je t'écoute : dis « Kira, … » sans toucher le téléphone.");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != REQ_MIC) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startListening();
+        else state.setText("Sans accès au micro, je ne peux pas t'écouter : tu peux écrire.");
     }
 
     private void buildScreen() {
@@ -74,8 +98,8 @@ public final class ChatActivity extends Activity {
         bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(smallButton("Nouvelle", v -> {
             prefs.setConversation("");
-            log.setText("");
-            setState("Nouvelle discussion.");
+            Transcript.clear();
+            state.setText("Nouvelle discussion.");
         }));
         bar.addView(smallButton("Réglages", v -> {
             Intent i = new Intent(this, MainActivity.class);
@@ -96,12 +120,6 @@ public final class ChatActivity extends Activity {
         state.setTextSize(14);
         state.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(state);
-
-        talk = new Button(this);
-        talk.setText("Parler à KIRA");
-        talk.setTextSize(20);
-        talk.setOnClickListener(v -> toggleListening());
-        root.addView(talk, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (72 * getResources().getDisplayMetrics().density)));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -129,101 +147,17 @@ public final class ChatActivity extends Activity {
         return b;
     }
 
-    private void setState(String s) {
-        state.setText(s);
-    }
-
-    private void append(String who, String text) {
-        log.append((log.length() == 0 ? "" : "\n\n") + who + " : " + text);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-    }
-
-    // -- voix -> texte --------------------------------------------------------------------------------------------
-    private void toggleListening() {
-        if (listening) {
-            recognizer.stopListening();
-            return;
-        }
-        if (busy) return;
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-            return;
-        }
-        announcer.stop();  // elle se tait quand tu veux parler
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR");
-        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        listening = true;
-        talk.setText("Je t'écoute… (touche pour finir)");
-        setState("J'écoute.");
-        recognizer.startListening(i);
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        super.onRequestPermissionsResult(code, perms, results);
-        if (code == REQ_MIC) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) toggleListening();
-            else setState("Sans accès au micro, je ne peux pas t'écouter : tu peux écrire.");
-        }
-    }
-
-    private final class Listener implements RecognitionListener {
-        @Override public void onReadyForSpeech(Bundle p) {}
-        @Override public void onBeginningOfSpeech() {}
-        @Override public void onRmsChanged(float v) {}
-        @Override public void onBufferReceived(byte[] b) {}
-        @Override public void onEndOfSpeech() {}
-        @Override public void onEvent(int t, Bundle p) {}
-
-        @Override
-        public void onPartialResults(Bundle partial) {
-            ArrayList<String> r = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            if (r != null && !r.isEmpty()) setState("« " + r.get(0) + " »");
-        }
-
-        @Override
-        public void onResults(Bundle results) {
-            listening = false;
-            talk.setText("Parler à KIRA");
-            ArrayList<String> r = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            if (r == null || r.isEmpty() || r.get(0).trim().isEmpty()) {
-                setState("Je n'ai rien entendu.");
-                return;
-            }
-            send(r.get(0).trim());
-        }
-
-        @Override
-        public void onError(int error) {
-            listening = false;
-            talk.setText("Parler à KIRA");
-            setState(error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    ? "Je n'ai rien entendu." : "Écoute impossible (code " + error + "). Tu peux écrire.");
-        }
-    }
-
-    // -- texte -> KIRA -> voix --------------------------------------------------------------------------------------
     private void sendTyped() {
         String text = input.getText().toString().trim();
-        if (text.isEmpty()) return;
-        input.setText("");
-        send(text);
-    }
-
-    private void send(String text) {
-        if (busy) {
-            setState("Une seconde : je réponds encore à ta dernière question.");
-            return;
-        }
+        if (text.isEmpty() || busy) return;
         if (!prefs.paired()) {
-            setState("Ce téléphone n'est pas appairé : ouvre les réglages.");
+            state.setText("Ce téléphone n'est pas appairé : ouvre les réglages.");
             return;
         }
+        input.setText("");
         busy = true;
-        append("Toi", text);
-        setState("KIRA réfléchit…");
+        Transcript.add("Toi", text);
+        state.setText("KIRA réfléchit…");
         final String server = prefs.server();
         final String token = prefs.token();
         final String conversation = prefs.conversation();
@@ -232,20 +166,20 @@ public final class ChatActivity extends Activity {
                 Api.Reply reply = Api.chat(server, token, text, conversation);
                 ui.post(() -> {
                     if (!reply.conversationId.isEmpty()) prefs.setConversation(reply.conversationId);
-                    append("KIRA", reply.text);
-                    setState("");
+                    Transcript.add("KIRA", reply.text);
+                    state.setText("Je t'écoute : dis « Kira, … » sans toucher le téléphone.");
                     if (prefs.voice()) announcer.say(SpeechText.clean(reply.text));
                     busy = false;
                 });
             } catch (Api.Refused e) {
                 ui.post(() -> {
                     prefs.clearPairing();
-                    setState("Le serveur a refusé ce téléphone : appaire-le de nouveau (réglages).");
+                    state.setText("Le serveur a refusé ce téléphone : appaire-le de nouveau (réglages).");
                     busy = false;
                 });
             } catch (Exception e) {
                 ui.post(() -> {
-                    setState("Pas de réponse : " + e.getMessage() + " (Tailscale est-il actif et le PC allumé ?)");
+                    state.setText("Pas de réponse : " + e.getMessage() + " (Tailscale est-il actif et le PC allumé ?)");
                     busy = false;
                 });
             }
@@ -253,8 +187,19 @@ public final class ChatActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        ui.post(refresh);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(refresh);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
-        if (recognizer != null) recognizer.destroy();
         if (announcer != null) announcer.shutdown();
         super.onDestroy();
     }
