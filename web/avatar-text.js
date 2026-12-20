@@ -46,7 +46,36 @@
     return { called: true, command: t.slice(m[0].length).trim() };
   }
 
-  const api = { cleanForSpeech, wake, MAX_SPOKEN };
+  /* Conversation continue : après une réponse, la fenêtre reste ouverte et tout ce qui se dit est pour KIRA, sans « Kira ».
+     Fermée, elle ne réagit qu'à son nom ou à une salutation seule (« bonjour », « salut »…). */
+  const WINDOW_MS = 45000;
+  const GREETING = /^\s*(?:bonjour|bonsoir|salut|coucou|hello|hey|hi)(?:\s+(?:a tous|tout le monde|ca va))?\s*[.!?]*\s*$/i;
+  const STOP = /^\s*(?:stop|tais[- ]?toi|silence|arrete(?:[- ]toi)?|chut)\s*[.!]*\s*$/i;
+
+  function interpret(heard, now, openUntil, answerGreetings = true) {
+    const t = String(heard || "").trim();
+    const none = { accept: false, command: "", called: false, stop: false };
+    if (!t) return none;
+    const w = wake(t);
+    const open = now < openUntil;
+    let text = t, called = false;
+    if (w.called) { called = true; text = w.command; if (!text) return { accept: false, command: "", called: true, stop: false }; }
+    else if (!open && !(answerGreetings && GREETING.test(plain(t)))) return none;
+    if (STOP.test(plain(text))) return { accept: false, command: "", called, stop: true };
+    return { accept: true, command: text, called, stop: false };
+  }
+
+  /* Ce que le micro entend pendant que KIRA parle est souvent sa propre voix : on le reconnaît pour ne pas lui répondre à elle-même. */
+  function words(s) { return plain(s).split(/[^a-z0-9]+/).filter(Boolean); }
+  function echoLike(heard, spoken) {
+    const h = words(heard);
+    if (!h.length) return false;
+    const pool = new Set(words(spoken));
+    if (!pool.size) return false;
+    return h.filter((w) => pool.has(w)).length / h.length >= 0.7;
+  }
+
+  const api = { cleanForSpeech, wake, interpret, echoLike, WINDOW_MS, MAX_SPOKEN };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KiraSpeechText = api;
 })(typeof window !== "undefined" ? window : globalThis);

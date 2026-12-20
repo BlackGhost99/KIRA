@@ -5,6 +5,14 @@
     python scripts/kira_local.py status                dit si le serveur répond
     python scripts/kira_local.py avatar                ouvre le visage de KIRA dans sa propre fenêtre (Edge ou Chrome)
     python scripts/kira_local.py pair-code             donne le code d'appairage de l'application Android
+    python scripts/kira_local.py accept-control        accepte la licence : KIRA a le contrôle total de tes appareils appairés
+    python scripts/kira_local.py set-passphrase        choisis ton passe de sécurité (haché, jamais en clair)
+    python scripts/kira_local.py free-on [--hours 24]  MODE LIBRE : suppression libre aussi, pour une durée limitée (passe demandé)
+    python scripts/kira_local.py free-off              ferme le mode libre
+    python scripts/kira_local.py kill                  INTERRUPTEUR D'ARRÊT (sans mot de passe) : tout se coupe
+    python scripts/kira_local.py resume                reprend après l'interrupteur
+    python scripts/kira_local.py install-killswitch    raccourci bureau « KIRA - ARRET » (Ctrl+Alt+K)
+    python scripts/kira_local.py revoke-control        reprend la main : KIRA te redemande l'accord pour agir
     python scripts/kira_local.py install-autostart     le serveur démarre à l'ouverture de la session Windows
     python scripts/kira_local.py remove-autostart      retire ce démarrage automatique
 
@@ -15,6 +23,7 @@ Ainsi ta mémoire privée ne part ni sur GitHub ni dans le cloud de OneDrive, et
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -115,6 +124,220 @@ def local_url() -> str:
     return f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port()}"
 
 
+CONTROL_CATEGORIES = ("monitor", "fs_read", "fs_write", "exec", "screen", "input")  # tout, sauf la suppression (voir ci-dessous)
+
+LICENSE = """
+LICENCE DE CONTRÔLE : KIRA SUR TES APPAREILS
+
+En acceptant, tu confies à KIRA le contrôle de tes appareils appairés, sans qu'elle te demande ton accord
+à chaque action : surveiller la machine, lire et écrire des fichiers, lancer des commandes, voir l'écran,
+piloter la souris et le clavier. C'est une de ses forces principales, et c'est ton choix.
+
+Ce qui reste, parce que c'est ta protection et pas une limite pour elle :
+  - la suppression de fichiers passe toujours par la corbeille de KIRA, restaurable, et garde ta confirmation ;
+  - ce que KIRA lit sur le web ne peut pas, à lui seul, déclencher une action : elle te redemande dans ce cas ;
+  - chaque action est écrite dans le journal, et tu peux tout couper : « Pause » dans le panneau des appareils,
+    ou « python core/kira_core.py pause » sur le PC ;
+  - ton accord se retire quand tu veux (« python scripts/kira_local.py revoke-control »).
+"""
+
+
+def control_policy(mode: str = "auto") -> dict:
+    """Règle envoyée au serveur pour chaque appareil : tous les pouvoirs sur « auto » (ou « ask » pour reprendre la main)."""
+    return {category: mode for category in CONTROL_CATEGORIES}
+
+
+def set_control(mode: str) -> int:
+    """Applique la règle à tous les appareils. Demande le mot de passe à toi, dans le terminal : je ne le fais jamais à ta place."""
+    import getpass  # noqa: PLC0415
+    import http.cookiejar  # noqa: PLC0415
+    if not sys.stdin or not sys.stdin.isatty():
+        print("Cette commande se lance à la main, dans un terminal : elle te demande ton mot de passe.")
+        return 1
+    if mode == "auto":
+        print(LICENSE)
+        if input("Pour accepter, tape J'ACCEPTE : ").strip().upper() != "J'ACCEPTE":
+            print("Rien n'a changé.")
+            return 1
+    password = getpass.getpass("Ton mot de passe KIRA (OWNER_PASSWORD) : ")
+    base = f"http://127.0.0.1:{port()}"
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(method: str, path: str, body: dict | None = None) -> dict:
+        request = urllib.request.Request(base + path, json.dumps(body).encode() if body is not None else None,
+                                         {"Content-Type": "application/json", "X-KIRA-CSRF": "1"}, method=method)
+        with opener.open(request, timeout=30) as resp:  # noqa: S310 (adresse locale)
+            return json.load(resp)
+
+    try:
+        call("POST", "/api/auth/login", {"password": password})
+        call("POST", "/api/auth/reauth", {"password": password})
+        listed = call("GET", "/api/devices")
+        for device in listed.get("devices", listed):
+            call("PATCH", f"/api/devices/{device['id']}", {"policy": control_policy(mode)})
+            print(f"  {device['name']} : {'contrôle total accordé' if mode == 'auto' else 'tes accords sont de retour'}")
+    except urllib.error.HTTPError as exc:
+        print("Refusé par le serveur (mot de passe incorrect ?) :", exc.code)
+        return 1
+    except (urllib.error.URLError, OSError) as exc:
+        print("KIRA ne répond pas :", exc)
+        return 1
+    print("Fait." if mode == "auto" else "Fait : KIRA te redemande l'accord pour écrire, lancer, voir l'écran et piloter.")
+    return 0
+
+
+def _env_value(name: str) -> str:
+    env = home() / ".env"
+    if env.exists():
+        for line in env.read_text(encoding="utf-8").splitlines():
+            if line.startswith(name + "="):
+                return line.split("=", 1)[1].strip().strip("\"'")
+    return ""
+
+
+def _core_script() -> Path:
+    return Path.home() / ".kira-core" / "kira_core.py"
+
+
+def kill_switch() -> int:
+    """INTERRUPTEUR D'ARRÊT. Sans mot de passe, depuis ce PC : ferme le mode libre, met tous les appareils en pause et met le
+    cœur de ce PC en pause locale (même si le serveur ne répond plus). Lancé aussi par le raccourci Ctrl+Alt+K."""
+    import subprocess  # noqa: PLC0415
+    notes = []
+    try:
+        request = urllib.request.Request(f"http://127.0.0.1:{port()}/api/freemode/kill", b"{}",
+                                         {"X-Astral-Token": _env_value("ASTRAL_TOKEN"), "Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=8) as resp:  # noqa: S310 (adresse locale)
+            notes.append("mode libre fermé, tous les appareils en pause" if resp.status == 200 else f"serveur : {resp.status}")
+    except (urllib.error.URLError, OSError) as exc:
+        notes.append(f"serveur injoignable ({exc})")
+    core = _core_script()
+    if core.exists():
+        try:
+            subprocess.run([sys.executable, str(core), "pause"], capture_output=True, timeout=20, check=False)
+            notes.append("cœur du PC en pause")
+        except (OSError, subprocess.SubprocessError) as exc:
+            notes.append(f"cœur : {exc}")
+    text = "KIRA est arrêtée : " + " ; ".join(notes) + ".\nPour la reprendre : kira_local.py resume"
+    print(text)
+    if os.name == "nt" and sys.stdout is None:  # lancé par le raccourci (pythonw, sans console) : une fenêtre confirme l'arrêt
+        try:
+            import ctypes  # noqa: PLC0415
+            ctypes.windll.user32.MessageBoxW(0, text, "KIRA : arrêt d'urgence", 0x40)
+        except Exception:  # noqa: BLE001
+            pass
+    return 0
+
+
+def _owner_session(password: str):
+    import http.cookiejar  # noqa: PLC0415
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(method: str, path: str, body: dict | None = None) -> dict:
+        request = urllib.request.Request(f"http://127.0.0.1:{port()}" + path, json.dumps(body).encode() if body is not None else None,
+                                         {"Content-Type": "application/json", "X-KIRA-CSRF": "1"}, method=method)
+        with opener.open(request, timeout=30) as resp:  # noqa: S310 (adresse locale)
+            return json.load(resp)
+
+    call("POST", "/api/auth/login", {"password": password})
+    call("POST", "/api/auth/reauth", {"password": password})
+    return call
+
+
+def _interactive(action) -> int:
+    import getpass  # noqa: PLC0415
+    if not sys.stdin or not sys.stdin.isatty():
+        print("Cette commande se lance à la main, dans un terminal : elle te demande tes mots de passe.")
+        return 1
+    try:
+        return action(getpass.getpass)
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.load(exc).get("error", "")
+        except (ValueError, OSError):
+            detail = ""
+        print("Refusé :", detail or f"code {exc.code} (mot de passe incorrect ?)")
+        return 1
+    except (urllib.error.URLError, OSError) as exc:
+        print("KIRA ne répond pas :", exc)
+        return 1
+
+
+def set_passphrase() -> int:
+    def action(ask) -> int:
+        call = _owner_session(ask("Ton mot de passe KIRA (OWNER_PASSWORD) : "))
+        status = call("GET", "/api/freemode")
+        current = ask("Passe de sécurité actuel : ") if status.get("configured") else ""
+        new = ask("Nouveau passe de sécurité (10 caractères minimum, que toi tu connais) : ")
+        if new != ask("Retape-le : "):
+            print("Les deux saisies diffèrent. Rien n'a changé.")
+            return 1
+        call("POST", "/api/freemode/passphrase", {"passphrase": new, "current": current})
+        print("Passe enregistré (haché : personne ne peut le relire, pas même moi). Mode libre : python scripts/kira_local.py free-on")
+        return 0
+    return _interactive(action)
+
+
+def free_on(hours: float) -> int:
+    def action(ask) -> int:
+        call = _owner_session(ask("Ton mot de passe KIRA (OWNER_PASSWORD) : "))
+        out = call("POST", "/api/freemode/activate", {"passphrase": ask("Passe de sécurité : "), "hours": hours})
+        print(f"MODE LIBRE OUVERT jusqu'à {out.get('until')} (UTC). Il se referme tout seul. Interrupteur : Ctrl+Alt+K ou kira_local.py kill")
+        return 0
+    return _interactive(action)
+
+
+def free_off() -> int:
+    def action(ask) -> int:
+        _owner_session(ask("Ton mot de passe KIRA (OWNER_PASSWORD) : "))("POST", "/api/freemode/deactivate", {})
+        print("Mode libre fermé.")
+        return 0
+    return _interactive(action)
+
+
+def resume() -> int:
+    """Reprend après l'interrupteur : lève la pause générale (ton mot de passe est demandé) et la pause du cœur de ce PC."""
+    import subprocess  # noqa: PLC0415
+
+    def action(ask) -> int:
+        _owner_session(ask("Ton mot de passe KIRA (OWNER_PASSWORD) : "))("POST", "/api/devices/pause-all", {"paused": False})
+        core = _core_script()
+        if core.exists():
+            subprocess.run([sys.executable, str(core), "resume"], capture_output=True, timeout=20, check=False)
+        print("KIRA a repris. (Le mode libre reste fermé : free-on pour le rouvrir.)")
+        return 0
+    return _interactive(action)
+
+
+def install_killswitch() -> int:
+    """Raccourci sur le bureau « KIRA : ARRÊT » avec la touche Ctrl+Alt+K (fonctionne sans ouvrir de fenêtre)."""
+    import subprocess  # noqa: PLC0415
+    if os.name != "nt":
+        print("Raccourci disponible sur Windows seulement : lance « kira_local.py kill » depuis un raccourci de ton système.")
+        return 1
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    # Le bureau change de nom et d'endroit selon la langue et OneDrive (ex. « OneDrive\\Bureau ») : on le demande à Windows.
+    script = ('$d=[Environment]::GetFolderPath("Desktop");$f=Join-Path $d "KIRA - ARRET.lnk";'
+              '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($f);'
+              f'$s.TargetPath="{pythonw if pythonw.exists() else sys.executable}";'
+              f"$s.Arguments='\"{Path(__file__).resolve()}\" kill';$s.Hotkey=\"CTRL+ALT+K\";"
+              '$s.Description="Interrupteur d arret de KIRA";$s.Save();Write-Output $f')
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print("Raccourci non créé :", result.stderr.strip()[:300])
+        return 1
+    print(f"Raccourci créé : {result.stdout.strip()}  (touche Ctrl+Alt+K, ou double-clic)")
+    return 0
+
+
+def listen_addresses(host: str) -> list[str]:
+    """Adresses où le serveur écoute. Sur une adresse privée (Tailscale), il écoute aussi sur ce PC lui-même (127.0.0.1) :
+    le cœur de KIRA et la voix du PC s'y connectent sans réseau, et le cœur n'accepte le HTTP simple que sur cette adresse."""
+    if host in ("127.0.0.1", "localhost", "::1", "0.0.0.0", ""):
+        return [host or "127.0.0.1"]
+    return [host, "127.0.0.1"]
+
+
 def run() -> int:
     base = home()
     configure(base)
@@ -126,7 +349,18 @@ def run() -> int:
     import uvicorn  # noqa: PLC0415
     host = server_host()
     logging.getLogger("kira").info("KIRA démarre sur http://%s:%d (données : %s)", host, port(), base)
-    uvicorn.run("app.main:app", host=host, port=port(), log_level="info", log_config=None)
+    addresses = listen_addresses(host)
+    if len(addresses) == 1:
+        uvicorn.run("app.main:app", host=host, port=port(), log_level="info", log_config=None)
+        return 0
+    import socket  # noqa: PLC0415
+    sockets = []
+    for address in addresses:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind((address, port()))
+        sockets.append(sock)
+    config = uvicorn.Config("app.main:app", host=host, port=port(), log_level="info", log_config=None)
+    uvicorn.Server(config).run(sockets=sockets)
     return 0
 
 
@@ -156,8 +390,14 @@ def browser_path() -> Path | None:
 def avatar_command(browser: Path, url: str) -> list[str]:
     # Profil dédié : la fenêtre de KIRA garde sa propre session et ses autorisations micro.
     profile = home() / "avatar-profile"
-    return [str(browser), f"--app={url}", f"--user-data-dir={profile}", "--window-size=520,720", "--no-first-run",
-            "--use-fake-ui-for-media-stream" if os.environ.get("KIRA_AUTO_MIC") == "1" else "--disable-features=Translate"]
+    cmd = [str(browser), f"--app={url}", f"--user-data-dir={profile}", "--window-size=520,720", "--no-first-run",
+           "--use-fake-ui-for-media-stream" if os.environ.get("KIRA_AUTO_MIC") == "1" else "--disable-features=Translate"]
+    origin = url.rsplit("/", 1)[0]
+    if "127.0.0.1" not in origin and "localhost" not in origin:
+        # Le micro n'est permis que sur une adresse « sûre » : http://localhost l'est, pas http://100.x.y.z (Tailscale).
+        # Cette fenêtre dédiée (profil à part) traite l'adresse de KIRA comme sûre.
+        cmd.append(f"--unsafely-treat-insecure-origin-as-secure={origin}")
+    return cmd
 
 
 def open_avatar() -> int:
@@ -239,6 +479,29 @@ def main(argv: list[str]) -> int:
         return pair_code()
     if command == "avatar":
         return open_avatar()
+    if command == "kill":
+        return kill_switch()
+    if command == "set-passphrase":
+        return set_passphrase()
+    if command == "free-on":
+        hours = 24.0
+        if len(argv) > 3 and argv[2] == "--hours":
+            try:
+                hours = float(argv[3])
+            except ValueError:
+                print("Durée illisible : free-on --hours 24")
+                return 1
+        return free_on(hours)
+    if command == "free-off":
+        return free_off()
+    if command == "resume":
+        return resume()
+    if command == "install-killswitch":
+        return install_killswitch()
+    if command == "accept-control":
+        return set_control("auto")
+    if command == "revoke-control":
+        return set_control("ask")
     if command == "install-autostart":
         return install_autostart()
     if command == "remove-autostart":

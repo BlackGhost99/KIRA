@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import VERSION, agent, audit, auth, briefing, budget, config, consolidate, devices, evolution, files, jobs, memory, outbox, veille
+from . import VERSION, agent, audit, auth, briefing, budget, config, consolidate, devices, evolution, files, freemode, jobs, memory, outbox, veille
 from .db import get_db, jload, now_iso
 from .llm import get_router
 from .tools import specs as tool_specs
@@ -177,7 +177,7 @@ def endpoint(fn: Callable[[Ctx], object], access: str = "owner", body_limit: int
             return result if isinstance(result, Response) else JSONResponse(result)
         except ApiError as exc:
             return JSONResponse({"error": exc.message}, status_code=exc.status)
-        except (evolution.EvolutionError, devices.DeviceError) as exc:
+        except (evolution.EvolutionError, devices.DeviceError, freemode.FreeModeError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -823,6 +823,36 @@ def h_device_chat(ctx: Ctx):
     return {"reply": reply, "conversation_id": conv_id}
 
 
+def h_freemode(ctx: Ctx):
+    return freemode.status()
+
+
+def h_freemode_passphrase(ctx: Ctx):
+    _require_recent(ctx)
+    freemode.set_passphrase(ctx.text("passphrase", 200), ctx.text("current", 200) if "current" in ctx.body else "")
+    return freemode.status()
+
+
+def h_freemode_on(ctx: Ctx):
+    _require_recent(ctx)
+    try:
+        hours = float(ctx.body.get("hours", 24))
+    except (TypeError, ValueError):
+        raise ApiError(400, "La durée doit être un nombre d'heures.")
+    freemode.activate(ctx.text("passphrase", 200), hours)
+    return freemode.status()
+
+
+def h_freemode_off(ctx: Ctx):
+    freemode.deactivate()
+    return freemode.status()
+
+
+def h_kill(ctx: Ctx):
+    """Interrupteur d'arrêt, depuis la machine elle-même (jeton astral, jamais depuis Internet)."""
+    return freemode.kill()
+
+
 def h_outbox_list(ctx: Ctx):
     return {"messages": outbox.recent(ctx.int_query("limit", 30, 1, 200)), "new": outbox.count_new()}
 
@@ -890,6 +920,11 @@ def routes() -> list[Route]:
         r("/api/evolution/propose", h_evo_propose, ["POST"]),
         r("/api/evolution/{id:int}/approve", h_evo_approve, ["POST"]),
         r("/api/evolution/{id:int}/reject", h_evo_reject, ["POST"]),
+        r("/api/freemode", h_freemode, ["GET"]),
+        r("/api/freemode/passphrase", h_freemode_passphrase, ["POST"]),
+        r("/api/freemode/activate", h_freemode_on, ["POST"]),
+        r("/api/freemode/deactivate", h_freemode_off, ["POST"]),
+        Route("/api/freemode/kill", endpoint(h_kill, "astral"), methods=["POST"]),
         r("/api/devices", h_devices, ["GET"]),
         r("/api/devices/pair-code", h_device_pair_code, ["POST"]),
         r("/api/devices/pause-all", h_devices_pause_all, ["POST"]),

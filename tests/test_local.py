@@ -1,6 +1,7 @@
 """Lancement local : dossier de données hors du dépôt, secrets générés, démarrage automatique Windows."""
 import importlib.util
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,6 +71,41 @@ class LocalLaunchTests(unittest.TestCase):
             cmd = kira_local.avatar_command(Path(r"C:\Edge\msedge.exe"), "http://127.0.0.1:8765/avatar.html")
             self.assertIn("--app=http://127.0.0.1:8765/avatar.html", cmd)
             self.assertTrue(any(c.startswith("--user-data-dir=") and "avatar-profile" in c for c in cmd))
+
+    def test_avatar_window_allows_the_mic_on_the_tailscale_address_only(self):
+        with tempfile.TemporaryDirectory() as data, mock.patch.dict(os.environ, {"KIRA_HOME": data}):
+            local = kira_local.avatar_command(Path("e.exe"), "http://127.0.0.1:8765/avatar.html")
+            self.assertFalse(any("insecure-origin" in c for c in local))
+            tail = kira_local.avatar_command(Path("e.exe"), "http://100.91.144.47:8765/avatar.html")
+            self.assertIn("--unsafely-treat-insecure-origin-as-secure=http://100.91.144.47:8765", tail)
+
+    def test_private_address_also_listens_on_this_pc(self):
+        self.assertEqual(kira_local.listen_addresses("100.91.144.47"), ["100.91.144.47", "127.0.0.1"])
+        self.assertEqual(kira_local.listen_addresses("127.0.0.1"), ["127.0.0.1"])
+        self.assertEqual(kira_local.listen_addresses("0.0.0.0"), ["0.0.0.0"])
+
+    def test_control_license_grants_everything_except_deletion(self):
+        policy = kira_local.control_policy()
+        self.assertEqual(set(policy.values()), {"auto"})
+        self.assertNotIn("fs_delete", policy)               # la suppression garde la corbeille et ton accord
+        from app import devices
+        self.assertEqual(set(policy), set(devices.DEFAULT_POLICY) - devices.NEVER_AUTO)  # rien d'autre n'est oublié
+        self.assertEqual(set(kira_local.control_policy("ask").values()), {"ask"})
+
+    def test_control_command_never_runs_without_a_human_at_the_terminal(self):
+        with mock.patch.object(sys.stdin, "isatty", return_value=False):
+            self.assertEqual(kira_local.set_control("auto"), 1)
+
+    def test_free_mode_commands_never_run_without_a_human_at_the_terminal(self):
+        with mock.patch.object(sys.stdin, "isatty", return_value=False):
+            for command in (kira_local.set_passphrase, kira_local.free_off, kira_local.resume):
+                self.assertEqual(command(), 1)
+            self.assertEqual(kira_local.free_on(24), 1)
+
+    def test_kill_switch_reports_even_when_the_server_is_down(self):
+        with tempfile.TemporaryDirectory() as data, mock.patch.dict(os.environ, {"KIRA_HOME": data, "KIRA_PORT": "1"}):
+            with mock.patch.object(kira_local, "_core_script", return_value=Path(data, "absent.py")):
+                self.assertEqual(kira_local.kill_switch(), 0)  # ne lève jamais : l'arrêt d'urgence doit toujours aboutir
 
     def test_avatar_refuses_politely_when_the_server_is_off(self):
         with mock.patch.object(kira_local, "status", return_value=1):

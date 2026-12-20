@@ -62,7 +62,7 @@ final class Api {
     /** Parle à KIRA (même agent et même mémoire que sur le PC). Peut durer : lecture jusqu'à 3 minutes. */
     static Reply chat(String server, String token, String message, String conversationId) throws IOException, JSONException {
         JSONObject body = new JSONObject().put("message", message);
-        if (conversationId != null && !conversationId.isEmpty()) body.put("conversation_id", Integer.parseInt(conversationId));
+        if (conversationId != null && !conversationId.isEmpty()) body.put("conversation_id", conversationId);  // identifiant texte (hexadécimal), pas un nombre
         JSONObject answer = new JSONObject(request("POST", normalize(server) + "/api/device/chat", token, body.toString(), 180000));
         String text = answer.optString("reply", "");
         if (text.isEmpty()) throw new IOException("Réponse vide du serveur.");

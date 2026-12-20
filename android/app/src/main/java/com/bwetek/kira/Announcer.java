@@ -57,6 +57,15 @@ final class Announcer implements TextToSpeech.OnInitListener {
         if (speak) say(Policy.spokenText(m.title, m.body));
     }
 
+    /** Notification à toucher (sans voix) : sert quand Android refuse de rouvrir le micro seul après un redémarrage. */
+    static void tapToResume(Context context, String title, String text) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        manager.createNotificationChannel(new NotificationChannel(CH_URGENT, context.getString(R.string.channel_urgent), NotificationManager.IMPORTANCE_HIGH));
+        PendingIntent open = PendingIntent.getActivity(context, 0, new Intent(context, ChatActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        manager.notify(3, new Notification.Builder(context, CH_URGENT).setSmallIcon(R.drawable.ic_kira)
+                .setContentTitle(title).setContentText(text).setAutoCancel(true).setContentIntent(open).build());
+    }
+
     synchronized void say(String text) {
         if (ready) tts.speak(text, TextToSpeech.QUEUE_ADD, null, "kira");
         else waiting.add(text);  // la voix s'initialise un instant après le démarrage
