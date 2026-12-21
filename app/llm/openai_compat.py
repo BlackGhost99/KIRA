@@ -10,6 +10,7 @@ from .errors import http_error
 from .base import LLMError, LLMResult, Provider, ToolCall, ToolSpec
 
 
+GOOGLE_NO_SIGNATURE = "skip_thought_signature_validator"
 NO_VISION_NOTE = "\n[Une image accompagnait ce résultat, mais ce modèle ne sait pas lire les images : dis-le à Brice si elle était nécessaire.]"
 
 
@@ -52,8 +53,9 @@ def convert_messages(system: list[str], messages: list[dict], vision: bool = Fal
                 ]
             if calls and google:
                 for encoded, tc in zip(msg["tool_calls"], calls):
-                    if tc.extra_content:
-                        encoded["extra_content"] = tc.extra_content
+                    # Gemini exige une « signature de réflexion » sur chaque appel d'outil. Un appel fait par un AUTRE moteur (Groq limité,
+                    # puis Gemini qui reprend le tour) n'en a pas : valeur prévue par Google pour ce cas, sinon HTTP 400 en plein tour.
+                    encoded["extra_content"] = tc.extra_content or {"google": {"thought_signature": GOOGLE_NO_SIGNATURE}}
             if msg["content"] is None and not calls:
                 continue
             out.append(msg)

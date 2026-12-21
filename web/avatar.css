@@ -25,6 +25,9 @@ body[data-state="paused"] #face { filter: grayscale(1) opacity(.5); }
 #login-error { color: #ff9aa2; min-height: 1.2em; margin: 0; }
 .typed { position: fixed; left: 0; right: 0; bottom: 62px; display: flex; justify-content: center; }
 .typed input { width: min(92vw, 560px); }
+/* Ce que la caméra voit, en clair : toujours lisible, jamais d'image. */
+.camstatus { margin: 0; min-height: 1.2em; font-size: 12px; text-align: center; color: var(--dim); }
+.camstatus[data-ok="true"] { color: #8cffb0; }
 /* L'image de la caméra n'est jamais montrée : elle sert seulement au calcul de ta position. */
 .cam { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: none; left: 0; top: 0; }
 @media (prefers-reduced-motion: reduce) { #face * { transition: none !important; } }

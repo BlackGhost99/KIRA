@@ -27,6 +27,7 @@ CSP = (
 # Seul le visage (/avatar.html) peut ouvrir la caméra (suivi du regard, sur demande) et exécuter du WebAssembly (détecteur de
 # visage embarqué dans web/avatar-vendor/, calcul local). Tout le reste garde la politique stricte ci-dessus.
 AVATAR_PATH = "/avatar.html"
+AVATAR_WORKER_PATH = "/avatar-detector.js"   # le détecteur tourne dans un worker, dont la politique est celle de CE fichier (pas de caméra pour lui)
 AVATAR_CSP = CSP.replace("script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';")
 AVATAR_PERMISSIONS = b"camera=(self), microphone=(self), geolocation=()"
 NO_CACHE_PATHS = {"/", "/index.html", "/app.js", "/style.css", "/sw.js", "/manifest.webmanifest"}
@@ -43,7 +44,7 @@ class SecurityHeaders:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        csp = AVATAR_CSP if path == AVATAR_PATH else CSP
+        csp = AVATAR_CSP if path in (AVATAR_PATH, AVATAR_WORKER_PATH) else CSP
         permissions = AVATAR_PERMISSIONS if path == AVATAR_PATH else b"camera=(), microphone=(self), geolocation=()"
 
         async def send_wrapper(message):

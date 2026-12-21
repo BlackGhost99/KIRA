@@ -108,7 +108,9 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
 ## Visage : caméra et « regarde-moi » (21/12/2026)
 - `web/avatar-gaze.js` (pur, testé) + détecteur MediaPipe local dans `web/avatar-vendor/` (empreintes dans `LISEZ-MOI.md`, `-text` dans
   `.gitattributes` : ne pas laisser git convertir les fins de ligne). Caméra éteinte par défaut, calcul sur le PC, rien n'est envoyé.
-- Seule `/avatar.html` reçoit `camera=(self)` et `'wasm-unsafe-eval'` (`app/main.py`, fichier protégé, modifié à la demande de Brice).
+- Seule `/avatar.html` reçoit `camera=(self)` et `'wasm-unsafe-eval'`, et `/avatar-detector.js` (le worker d'analyse, ≈ 70 ms par image : dans la page il
+  figeait l'animation) reçoit `'wasm-unsafe-eval'` sans caméra (`app/main.py`, fichier protégé, modifié à la demande de Brice).
+  MediaPipe essaie d'envoyer des statistiques à Google : `connect-src 'self'` les bloque, ne jamais l'élargir.
 - « Kira, regarde-moi » : UNE photo jointe au message (`image` de `/api/chat`, JPEG/PNG/WebP vérifiés, 600 Ko b64 max), jamais stockée ;
   la conversation passe en privée ; seuls les moteurs avec vision et de confiance la lisent ; audit `chat_image` sans le contenu.
 - Les tests d'évolution durent ≈ 5 min sous Windows : la suite complète ≈ 9 min.

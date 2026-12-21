@@ -1,7 +1,8 @@
 /* Regard de KIRA : traduit la position de ton visage dans l'image de la caméra en direction du regard. Sans réseau ni DOM. */
 (function (root) {
   "use strict";
-  const GAIN = 1.7;          // ton visage bouge peu devant l'écran : on amplifie pour que son regard se voie
+  const GAIN = 2.6;          // ton visage bouge peu devant l'écran : on amplifie pour que son regard se voie
+  const NEUTRAL_Y = 0.42;    // assis devant l'écran, ton visage est un peu au-dessus du milieu de l'image : c'est « droit devant »
   const LOST_MS = 1800;      // sans visage depuis ce délai, elle revient au pointeur (ou au centre)
 
   const clamp = (v) => Math.max(-1, Math.min(1, v));
@@ -12,7 +13,7 @@
     if (!box || !(w > 0) || !(h > 0)) return null;
     const cx = (box.originX + box.width / 2) / w;
     const cy = (box.originY + box.height * 0.4) / h;   // entre les yeux plutôt qu'au centre du visage
-    return { x: clamp((0.5 - cx) * 2 * GAIN), y: clamp((cy - 0.5) * 2 * GAIN) };
+    return { x: clamp((0.5 - cx) * 2 * GAIN), y: clamp((cy - NEUTRAL_Y) * 2 * GAIN) };
   }
 
   /* Lissage exponentiel : dt en ms, tau = durée caractéristique (plus petit = plus nerveux). */

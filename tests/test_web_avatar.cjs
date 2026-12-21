@@ -103,12 +103,18 @@ assert.equal(engineFailure(''), null);
 // « regarde-moi » reste une demande de description, pas une reconnaissance
 assert.equal(lookRequest('regarde-moi'), true);
 assert.equal(lookRequest('qui suis-je'), false);
+// la reconnaissance vocale entend « naissance du visage » pour « reconnaissance du visage » (vu en vrai le 21/12)
+for (const heard of ['reconnaissance du visage', 'naissance du visage', 'La reconnaissance du visage.', 'test de la reconnaissance du visage']) {
+  assert.equal(faceIntent(heard.replace(/[.]/g, '')), 'who', heard);
+}
+assert.equal(faceIntent('explique la naissance du visage chez l\'embryon'), null);
+assert.equal(faceIntent('comment fonctionne la reconnaissance du visage dans les telephones'), null);
 console.log('avatar-text OK');
 
 // --- regard : ton visage dans l'image -> direction du regard ---
 const G = require(path.resolve(__dirname, '..', 'web', 'avatar-gaze.js'));
 const centre = G.gazeFromBox({ originX: 280, originY: 160, width: 80, height: 100 }, 640, 480);
-assert.ok(Math.abs(centre.x) < 0.01 && Math.abs(centre.y) < 0.35, 'visage au centre : regard au centre');
+assert.ok(Math.abs(centre.x) < 0.01 && Math.abs(centre.y) < 0.15, 'visage au centre : regard au centre');
 const leftInImage = G.gazeFromBox({ originX: 40, originY: 160, width: 80, height: 100 }, 640, 480);
 assert.ok(leftInImage.x > 0.5, 'visage à gauche de l\'image brute = toi à droite de l\'écran : elle regarde à droite');
 const rightInImage = G.gazeFromBox({ originX: 520, originY: 160, width: 80, height: 100 }, 640, 480);
