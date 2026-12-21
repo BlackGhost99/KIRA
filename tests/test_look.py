@@ -45,6 +45,24 @@ class AgentImageTests(KiraTestCase):
         self.assertEqual(get_db().q1("SELECT private FROM conversations")["private"], 0)
 
 
+class SelfKnowledgeTests(KiraTestCase):
+    """KIRA ne doit pas inventer ce qu'elle voit : sa règle est dans son prompt fixe, sans le mot « caméra » (qui signale une photo)."""
+
+    def test_prompt_says_she_sees_only_the_attached_image(self):
+        prompt = agent.system_stable()
+        self.assertIn("Sans image jointe, tu ne vois rien", prompt)
+        self.assertIn("jamais de vidéo en continu", prompt)
+        self.assertIn("preuve d'identité", prompt)
+        self.assertNotIn("caméra", prompt)       # sinon le test « la photo n'est pas retenue » ne distinguerait plus rien
+
+    def test_prompt_rule_does_not_leak_a_photo_note_into_plain_turns(self):
+        provider = ScriptedProvider(["Salut."])
+        use_router(provider)
+        list(agent.run_turn(None, "salut"))
+        self.assertNotIn("images", provider.calls[0]["messages"][-1])
+        self.assertFalse(any("PHOTO" in part or "À L'INSTANT" in part for part in provider.calls[0]["system"]))
+
+
 class ProviderFormatTests(unittest.TestCase):
     messages = [{"role": "user", "content": "regarde-moi", "images": [IMAGE]}]
 

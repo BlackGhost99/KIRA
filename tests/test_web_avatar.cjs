@@ -68,6 +68,13 @@ assert.equal(echoLike('salut', ''), false);
 for (const yes of ['regarde-moi', 'Regarde moi', 'tu me vois ?', 'Tu me vois', 'peux-tu me voir', 'analyse mes traits', "J'ai quelle tête", 'décris-moi', 'regarde mon visage']) {
   assert.equal(lookRequest(yes), true, yes);
 }
+// relances d'un test de vue (« je fais quel signe ? »…) : elles joignent aussi une image
+for (const yes of ['Là je fais quel signe ?', 'je fais quel geste', 'Et là, qu\'est-ce que j\'ai fait ?', 'tu vois ma main ?', 'regarde ma main', 'Tu vois mon visage']) {
+  assert.equal(lookRequest(yes), true, yes);
+}
+for (const no of ['qu\'est-ce que je fais de ma vie ?', 'quel signe astrologique es-tu', 'tu vois la différence', 'regarde la météo', 'j\'ai fait mes devoirs']) {
+  assert.equal(lookRequest(no), false, no);
+}
 for (const no of ['regarde la météo', 'explique-moi la relativité', 'tu vois le problème ?', 'comment vas-tu', 'décris la relativité', '']) {
   assert.equal(lookRequest(no), false, no);
 }
