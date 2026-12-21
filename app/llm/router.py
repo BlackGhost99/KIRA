@@ -71,7 +71,9 @@ class Router:
             # Un refus de taille concerne cette requête, pas les petits échanges suivants.
             if category != "request_too_large":
                 # Respect Retry-After, including provider delays longer than our default.
-                self._cool[p.name] = time.time() + max(1, delay if delay is not None else 600 if category == "billing" else 120)
+                # Sans Retry-After : une limite « par minute » ou une surcharge passagère (5xx) se lève vite, pas besoin d'attendre 2 minutes.
+                default = 600 if category == "billing" else 30 if category == "rate_limit" else 15 if (status or 0) >= 500 or category == "network" else 120
+                self._cool[p.name] = time.time() + max(1, delay if delay is not None else default)
                 self._reason[p.name] = category
             metrics = self._metrics.setdefault(p.name, {})
             metrics["failures"] = metrics.get("failures", 0) + 1
@@ -137,7 +139,10 @@ class Router:
             waits = [max(0, int(self._cool.get(p.name, 0) - time.time()) + 1) for p in candidates if p.name not in self._disabled]
             if waits:
                 raise LLMUnavailable(f"Fournisseur temporairement en pause après une erreur. Réessayez dans environ {min(waits)} s.")
-        raise LLMUnavailable("Aucun fournisseur compatible disponible (mode " + mode + "). " + " | ".join(errors), errors)
+        hint = ""
+        if errors and all(("rate_limit" in e or "HTTP 5" in e or "network" in e) for e in errors):
+            hint = " Les moteurs sont saturés ou limités pour l'instant (offres gratuites, ou crédit épuisé) : réessaie dans une minute."
+        raise LLMUnavailable("Aucun fournisseur compatible disponible (mode " + mode + "). " + " | ".join(errors) + hint, errors)
 
 
 _router: Router | None = None

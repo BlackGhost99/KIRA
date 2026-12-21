@@ -105,6 +105,14 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
 - Le serveur écoute sur l'adresse Tailscale ET sur 127.0.0.1 : le cœur n'accepte le HTTP simple que sur l'adresse locale (n'utilise pas
   `KIRA_CORE_ALLOW_HTTP`). Changer `OWNER_PASSWORD` demande de redémarrer le serveur.
 
+## Visage : caméra et « regarde-moi » (21/12/2026)
+- `web/avatar-gaze.js` (pur, testé) + détecteur MediaPipe local dans `web/avatar-vendor/` (empreintes dans `LISEZ-MOI.md`, `-text` dans
+  `.gitattributes` : ne pas laisser git convertir les fins de ligne). Caméra éteinte par défaut, calcul sur le PC, rien n'est envoyé.
+- Seule `/avatar.html` reçoit `camera=(self)` et `'wasm-unsafe-eval'` (`app/main.py`, fichier protégé, modifié à la demande de Brice).
+- « Kira, regarde-moi » : UNE photo jointe au message (`image` de `/api/chat`, JPEG/PNG/WebP vérifiés, 600 Ko b64 max), jamais stockée ;
+  la conversation passe en privée ; seuls les moteurs avec vision et de confiance la lisent ; audit `chat_image` sans le contenu.
+- Les tests d'évolution durent ≈ 5 min sous Windows : la suite complète ≈ 9 min.
+
 ## Commandes
 ```bash
 python -m unittest discover -s tests -t .      # toute la suite (≈ 50 s : l'évolution relance la suite sur une copie)

@@ -32,7 +32,12 @@ def convert_messages(system: list[str], messages: list[dict], vision: bool = Fal
         if role != "tool":
             flush_images()  # après le dernier résultat d'outil de la série
         if role == "user":
-            out.append({"role": "user", "content": m["content"]})
+            if m.get("images") and vision:  # photo jointe par Brice (caméra de l'avatar) : texte + image dans le même message
+                parts = [{"type": "text", "text": m["content"]}]
+                parts += [{"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['b64']}"}} for i in m["images"]]
+                out.append({"role": "user", "content": parts})
+            else:
+                out.append({"role": "user", "content": m["content"]})
         elif role == "assistant":
             msg: dict = {"role": "assistant", "content": m.get("content") or None}
             calls = m.get("tool_calls") or []

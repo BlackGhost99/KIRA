@@ -59,6 +59,24 @@ class AccessTests(ApiTestCase):
         self.assertEqual(r.headers["x-content-type-options"], "nosniff")
         self.assertEqual(r.headers["x-frame-options"], "DENY")
 
+    def test_only_the_avatar_page_may_use_the_camera_and_webassembly(self):
+        avatar = call(app, "GET", "/avatar.html")
+        self.assertEqual(avatar.status, 200)
+        self.assertIn("'wasm-unsafe-eval'", avatar.headers["content-security-policy"])
+        self.assertIn("camera=(self)", avatar.headers["permissions-policy"])
+        self.assertIn("script-src 'self' 'wasm-unsafe-eval';", avatar.headers["content-security-policy"])
+        for path in ("/", "/index.html", "/healthz", "/avatar.js", "/avatar-vendor/vision_bundle.mjs"):
+            r = call(app, "GET", path)
+            self.assertNotIn("wasm-unsafe-eval", r.headers["content-security-policy"], path)
+            self.assertIn("camera=()", r.headers["permissions-policy"], path)
+
+    def test_avatar_vendor_files_are_served_with_usable_types(self):
+        js = call(app, "GET", "/avatar-vendor/vision_bundle.mjs")
+        self.assertEqual(js.status, 200)
+        self.assertIn("javascript", js.headers["content-type"])
+        self.assertEqual(call(app, "GET", "/avatar-vendor/wasm/vision_wasm_internal.wasm").headers["content-type"], "application/wasm")
+        self.assertEqual(call(app, "GET", "/avatar-vendor/blaze_face_short_range.tflite").status, 200)
+
     def test_api_responses_are_not_cached_and_shell_is_revalidated(self):
         self.assertEqual(self.api("GET", "/api/auth/me").headers["cache-control"], "no-store")
         self.assertEqual(call(app, "GET", "/").headers["cache-control"], "no-cache")

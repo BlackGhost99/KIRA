@@ -24,6 +24,11 @@ CSP = (
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
     "form-action 'self'"
 )
+# Seul le visage (/avatar.html) peut ouvrir la caméra (suivi du regard, sur demande) et exécuter du WebAssembly (détecteur de
+# visage embarqué dans web/avatar-vendor/, calcul local). Tout le reste garde la politique stricte ci-dessus.
+AVATAR_PATH = "/avatar.html"
+AVATAR_CSP = CSP.replace("script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';")
+AVATAR_PERMISSIONS = b"camera=(self), microphone=(self), geolocation=()"
 NO_CACHE_PATHS = {"/", "/index.html", "/app.js", "/style.css", "/sw.js", "/manifest.webmanifest"}
 
 
@@ -38,16 +43,18 @@ class SecurityHeaders:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
+        csp = AVATAR_CSP if path == AVATAR_PATH else CSP
+        permissions = AVATAR_PERMISSIONS if path == AVATAR_PATH else b"camera=(), microphone=(self), geolocation=()"
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 extra = {
-                    b"content-security-policy": CSP.encode(),
+                    b"content-security-policy": csp.encode(),
                     b"x-content-type-options": b"nosniff",
                     b"referrer-policy": b"no-referrer",
                     b"x-frame-options": b"DENY",
-                    b"permissions-policy": b"camera=(), microphone=(self), geolocation=()",
+                    b"permissions-policy": permissions,
                 }
                 if path in NO_CACHE_PATHS:
                     extra[b"cache-control"] = b"no-cache"

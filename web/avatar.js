@@ -4,6 +4,7 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const T = window.KiraSpeechText;
+  const G = window.KiraGaze;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
 
@@ -22,6 +23,7 @@
     mouth: 0,            // ouverture visée 0..1
     mouthNow: 0,
     voice: null,
+    cam: { on: false, stream: null, detector: null, face: null, seenAt: 0, lastDetect: 0, lastTime: -1, starting: false },
   };
   try { S.convId = sessionStorage.getItem("kira-avatar-conv"); } catch (e) { /* stockage refusé : on continue sans */ }
 
@@ -67,7 +69,7 @@
     }
   }
 
-  async function ask(text) {
+  async function ask(text, image) {
     stopSpeaking();
     if (S.abort) S.abort.abort();            // une nouvelle question remplace celle qui était en cours
     S.openUntil = Date.now() + T.WINDOW_MS;
@@ -76,10 +78,12 @@
     hint("");
     S.abort = new AbortController();
     let answered = false;
+    const payload = { message: text, conversation_id: S.convId };
+    if (image) payload.image = image;
     try {
-      let res = await call("/api/chat", { method: "POST", body: JSON.stringify({ message: text, conversation_id: S.convId }), signal: S.abort.signal });
+      let res = await call("/api/chat", { method: "POST", body: JSON.stringify(payload), signal: S.abort.signal });
       if (res.status === 401 && (await call("/api/auth/refresh", { method: "POST" })).ok) {
-        res = await call("/api/chat", { method: "POST", body: JSON.stringify({ message: text, conversation_id: S.convId }), signal: S.abort.signal });
+        res = await call("/api/chat", { method: "POST", body: JSON.stringify(payload), signal: S.abort.signal });
       }
       if (res.status === 401) { $("#login").hidden = false; throw new Error("Reconnecte-toi."); }
       if (!res.ok) throw new Error("KIRA n'a pas pu répondre (" + res.status + ").");
@@ -122,6 +126,13 @@
   }
 
   function fail(message) {
+    if (/fournisseur compatible/i.test(message || "")) {
+      // La conversation est devenue privée (KIRA a lu des données personnelles) et aucun moteur n'est déclaré « de confiance » :
+      // on repart sur une conversation neuve pour ne pas rester bloqué.
+      S.convId = null;
+      try { sessionStorage.removeItem("kira-avatar-conv"); } catch (e) { /* ignoré */ }
+      message = "Cette conversation touchait à des données privées et aucun moteur n'est déclaré de confiance : je repars sur une conversation neuve. Redis-moi ta demande.";
+    }
     caption(message);
     hint("");
     setState("idle");
@@ -233,13 +244,34 @@
     if (!text) return;
     const r = T.interpret(text, Date.now(), S.openUntil);
     if (r.stop) { stopSpeaking(); stopRequest(); setState(S.mic ? "listening" : "idle"); caption(""); return; }
-    if (r.accept) { ask(r.command); return; }
+    if (r.accept) { askOrLook(r.command); return; }
     if (r.called) {                              // « Kira » tout seul
       S.openUntil = Date.now() + T.WINDOW_MS;
       say("Oui ?");
       return;
     }
     if (S.state === "listening") caption("");    // pas pour moi : je ne retiens rien
+  }
+  // « Kira, regarde-moi » : UNE image de la caméra part vers le moteur d'IA, seulement sur ta demande, et n'est pas gardée.
+  function captureFrame() {
+    const v = $("#cam");
+    if (!S.cam.on || !v || v.readyState < 2 || !v.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 640; canvas.height = Math.round(640 * v.videoHeight / v.videoWidth);
+    canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.75);
+    return { mime: "image/jpeg", b64: url.slice(url.indexOf(",") + 1) };
+  }
+  function askOrLook(text) {
+    if (!T.lookRequest(text)) { ask(text); return; }
+    const image = captureFrame();
+    if (!image) {
+      S.openUntil = Date.now() + T.WINDOW_MS;
+      say("Ma caméra est éteinte. Allume-la avec le bouton Caméra, ou la touche C, puis redis-moi de te regarder.");
+      return;
+    }
+    hint("Je te regarde… (cette image part vers le moteur d'IA, une seule fois)");
+    ask(text, image);
   }
   function stopRequest() { if (S.abort) S.abort.abort(); }
 
@@ -250,7 +282,7 @@
     glintL: $("#glint-l"), glintR: $("#glint-r"),
     browL: $("#brow-l"), browR: $("#brow-r"),
   };
-  let nextBlink = 1500, blink = 0, pointer = { x: 0, y: 0 }, last = performance.now();
+  let nextBlink = 1500, blink = 0, pointer = { x: 0, y: 0 }, gaze = { x: 0, y: 0 }, last = performance.now();
   window.addEventListener("pointermove", (e) => {
     pointer = { x: (e.clientX / innerWidth - 0.5) * 2, y: (e.clientY / innerHeight - 0.5) * 2 };
   });
@@ -272,15 +304,18 @@
     blink = Math.max(0, blink - dt / 130);
     const lid = (15 * Math.sin(Math.min(1, blink) * Math.PI)).toFixed(2);   // paupière qui descend sur l'œil
     el.lidL.setAttribute("height", lid); el.lidR.setAttribute("height", lid);
-    // Regard qui suit le pointeur, tête qui flotte à peine
-    const gx = pointer.x * 3.2, gy = pointer.y * 2.2;
+    // Regard : ton visage si la caméra est allumée et te voit, sinon le pointeur ; tête qui flotte à peine
+    detectFace(now);
+    const aim = G.target(S.cam.face, S.cam.seenAt, now, pointer);
+    gaze = G.smooth(gaze, aim, dt, aim.source === "face" ? 140 : 90);
+    const gx = gaze.x * 3.2, gy = gaze.y * 2.2;
     const eye = (iris, glint, cx) => {
       iris.setAttribute("cx", (cx + gx).toFixed(2)); iris.setAttribute("cy", (-12 + gy).toFixed(2));
       glint.setAttribute("cx", (cx - 2 + gx).toFixed(2)); glint.setAttribute("cy", (-14 + gy).toFixed(2));
     };
     eye(el.pupilL, el.glintL, -21); eye(el.pupilR, el.glintR, 21);
     const bob = Math.sin(t * 0.9) * 1.6;
-    el.head.setAttribute("transform", `translate(${(pointer.x * 2).toFixed(2)} ${(bob + pointer.y).toFixed(2)}) rotate(${(pointer.x * 1.5).toFixed(2)})`);
+    el.head.setAttribute("transform", `translate(${(gaze.x * 2).toFixed(2)} ${(bob + gaze.y).toFixed(2)}) rotate(${(gaze.x * 1.5).toFixed(2)})`);
     const brow = S.state === "thinking" ? -4 : S.state === "listening" ? -2 : 0;
     el.browL.setAttribute("transform", `translate(0 ${brow})`); el.browR.setAttribute("transform", `translate(0 ${brow})`);
     // Halo et anneau : l'état se lit à leur rythme
@@ -288,6 +323,67 @@
     el.halo.setAttribute("transform", `scale(${pulse.toFixed(3)})`);
     el.ring.setAttribute("transform", `rotate(${((t * (S.state === "thinking" ? 90 : 12)) % 360).toFixed(1)})`);
     requestAnimationFrame(frame);
+  }
+
+  // ---------- caméra : elle te regarde ----------
+  // Tout se passe sur ce PC : le détecteur de visage (web/avatar-vendor) tourne dans la page, l'image ne va nulle part et n'est
+  // pas enregistrée. Éteinte par défaut ; ton choix est retenu.
+  async function loadDetector() {
+    const mod = await import("/avatar-vendor/vision_bundle.mjs");
+    const files = await mod.FilesetResolver.forVisionTasks("/avatar-vendor/wasm");
+    // Processeur : ce modèle est minuscule (230 Ko) et le GPU peut « réussir » sans rien détecter selon les pilotes.
+    return mod.FaceDetector.createFromOptions(files, {
+      baseOptions: { modelAssetPath: "/avatar-vendor/blaze_face_short_range.tflite", delegate: "CPU" },
+      runningMode: "VIDEO", minDetectionConfidence: 0.5,
+    });
+  }
+  async function startCamera() {
+    const c = S.cam;
+    if (c.on || c.starting) return;
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { hint("Pas de caméra utilisable dans ce navigateur."); return; }
+    c.starting = true;
+    hint("J'allume la caméra…");
+    try {
+      c.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+      const v = $("#cam");
+      v.srcObject = c.stream;
+      await v.play();
+      c.detector = await loadDetector();
+      c.on = true; c.face = null; c.seenAt = 0; c.lastTime = -1;
+      pressed("#btn-cam", true);
+      try { localStorage.setItem("kira-avatar-cam", "1"); } catch (e) { /* tant pis : elle ne se rallumera pas seule */ }
+      hint("Caméra allumée : je te regarde. Rien n'est envoyé ni enregistré.");
+    } catch (e) {
+      stopCamera(false);
+      hint(e && e.name === "NotAllowedError" ? "Caméra refusée : autorise-la pour que je te regarde."
+        : "Je n'arrive pas à allumer la caméra" + (e && e.message ? " (" + e.message + ")." : "."));
+    } finally { c.starting = false; }
+  }
+  function stopCamera(remember = true) {
+    const c = S.cam;
+    if (c.stream) c.stream.getTracks().forEach((t) => t.stop());
+    if (c.detector && c.detector.close) { try { c.detector.close(); } catch (e) { /* déjà fermé */ } }
+    const v = $("#cam");
+    if (v) v.srcObject = null;
+    c.stream = null; c.detector = null; c.on = false; c.face = null;
+    pressed("#btn-cam", false);
+    if (remember) { try { localStorage.removeItem("kira-avatar-cam"); } catch (e) { /* ignoré */ } }
+  }
+  function toggleCamera() {
+    if (S.cam.on) { stopCamera(); hint("Caméra éteinte."); } else startCamera();
+  }
+  // ~12 analyses par seconde suffisent pour un regard ; on n'analyse pas deux fois la même image.
+  function detectFace(now) {
+    const c = S.cam, v = $("#cam");
+    if (!c.on || !c.detector || now - c.lastDetect < 80 || v.readyState < 2 || v.currentTime === c.lastTime) return;
+    c.lastDetect = now; c.lastTime = v.currentTime;
+    try {
+      const box = G.biggest(c.detector.detectForVideo(v, now).detections);
+      const g = box && G.gazeFromBox(box, v.videoWidth, v.videoHeight);
+      if (g) { c.face = g; c.seenAt = now; }
+    } catch (e) {   // une image ratée n'est pas grave : on garde la dernière position (on le dit une seule fois dans la console)
+      if (!c.warned) { c.warned = true; console.warn("Caméra : analyse impossible", e); }
+    }
   }
 
   // ---------- commandes ----------
@@ -324,12 +420,13 @@
     $("#btn-mic").addEventListener("click", toggleMic);
     $("#btn-mute").addEventListener("click", toggleMute);
     $("#btn-stop").addEventListener("click", stopAll);
+    $("#btn-cam").addEventListener("click", toggleCamera);
     $("#face").addEventListener("click", stopAll);
     $("#typed").addEventListener("submit", (e) => {
       e.preventDefault();
       const v = $("#typed-input").value.trim();
       closeTyped();
-      if (v) ask(v);
+      if (v) askOrLook(v);
     });
     window.addEventListener("keydown", (e) => {
       const typing = e.target && /^(input|textarea)$/i.test(e.target.tagName);
@@ -338,10 +435,14 @@
       if (e.code === "Space") { e.preventDefault(); toggleMic(); }
       else if (e.key === "Enter") { e.preventDefault(); openTyped(); }
       else if (e.key === "m" || e.key === "M") toggleMute();
+      else if (e.key === "c" || e.key === "C") toggleCamera();
     });
     S.voice = pickVoice();
     requestAnimationFrame(frame);
     if (await ensureLogin()) startConversation();
+    let wanted = false;
+    try { wanted = localStorage.getItem("kira-avatar-cam") === "1"; } catch (e) { /* ignoré */ }
+    if (wanted) startCamera();
   }
   init();
 })();

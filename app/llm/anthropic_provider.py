@@ -31,7 +31,13 @@ def convert_messages(messages: list[dict]) -> list[dict]:
             continue
         flush()
         if role == "user":
-            out.append({"role": "user", "content": m["content"]})
+            if m.get("images"):  # photo jointe par Brice (caméra de l'avatar)
+                blocks = [{"type": "text", "text": m["content"]}] + [
+                    {"type": "image", "source": {"type": "base64", "media_type": img["mime"], "data": img["b64"]}} for img in m["images"]
+                ]
+                out.append({"role": "user", "content": blocks})
+            else:
+                out.append({"role": "user", "content": m["content"]})
         elif role == "assistant":
             blocks: list[dict] = []
             if m.get("content"):
