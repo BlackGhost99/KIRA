@@ -63,6 +63,83 @@ class SelfKnowledgeTests(KiraTestCase):
         self.assertFalse(any("PHOTO" in part or "À L'INSTANT" in part for part in provider.calls[0]["system"]))
 
 
+def jpeg_b64(tag: int, size: int = 64) -> str:
+    return base64.b64encode(b"\xff\xd8\xff\xe0" + bytes([tag]) * size).decode()
+
+
+SERIES = [{"mime": "image/jpeg", "b64": jpeg_b64(i)} for i in range(1, 5)]    # 4 images, la plus récente en dernier
+
+
+class SeriesTests(ApiTestCase):
+    """Quelques images récentes (≈ 2 s) pour voir un geste : jamais plus de 4, jamais gardées, la plus récente fait foi."""
+
+    def post(self, body):
+        return self.api("POST", "/api/chat", body)
+
+    def test_series_reaches_the_model_in_order_with_the_series_note(self):
+        provider = ScriptedProvider(["Tu lèves la main."])
+        use_router(provider)
+        r = self.post({"message": "je fais quel signe ?", "images": SERIES})
+        self.assertEqual(r.status, 200)
+        sent = provider.calls[0]
+        self.assertEqual(sent["messages"][-1]["images"], SERIES)
+        self.assertTrue(any("MOUVEMENT" in part for part in sent["system"]))
+        self.assertTrue(any("caméra" in part for part in sent["system"]))      # la note de photo reste là
+        row = get_db().q("SELECT details FROM audit WHERE action = 'chat_image'")[0]["details"]
+        self.assertIn('"count": 4', row)
+        for img in SERIES:
+            self.assertNotIn(img["b64"], row)
+
+    def test_series_is_not_stored_and_conversation_is_private(self):
+        provider = ScriptedProvider(["Ok."])
+        use_router(provider)
+        self.post({"message": "regarde", "images": SERIES})
+        self.assertEqual(get_db().q1("SELECT private FROM conversations")["private"], 1)
+        for row in get_db().q("SELECT content, meta FROM messages"):
+            for img in SERIES:
+                self.assertNotIn(img["b64"], row["content"] + row["meta"])
+
+    def test_a_single_image_still_works_the_old_way(self):
+        provider = ScriptedProvider(["Je te vois."])
+        use_router(provider)
+        self.assertEqual(self.post({"message": "regarde-moi", "image": IMAGE}).status, 200)
+        self.assertEqual(provider.calls[0]["messages"][-1]["images"], [IMAGE])
+        self.assertFalse(any("MOUVEMENT" in part for part in provider.calls[0]["system"]))
+
+    def test_a_series_of_one_is_not_announced_as_a_movement(self):
+        provider = ScriptedProvider(["Ok."])
+        use_router(provider)
+        self.post({"message": "regarde-moi", "images": [IMAGE]})
+        self.assertFalse(any("MOUVEMENT" in part for part in provider.calls[0]["system"]))
+
+    def test_bad_series_are_refused_before_any_model_call(self):
+        provider = ScriptedProvider(["ne devrait pas servir"])
+        use_router(provider)
+        # 2 × ~450 Ko en base64 : chacune sous le plafond d'une image (600 Ko), ensemble au-dessus du plafond total (800 Ko),
+        # mais sous la limite de la requête (1 Mo) : c'est bien notre contrôle qui refuse (400), pas la limite de taille (413).
+        heavy = [{"mime": "image/jpeg", "b64": base64.b64encode(b"\xff\xd8\xff" + b"0" * 337_000).decode()}] * 2
+        bad = {
+            "cinq images": SERIES + [{"mime": "image/jpeg", "b64": jpeg_b64(9)}],
+            "pas une liste": "texte",
+            "un élément gif": SERIES[:2] + [{"mime": "image/gif", "b64": jpeg_b64(5)}],
+            "un élément truqué": SERIES[:2] + [{"mime": "image/jpeg", "b64": base64.b64encode(b"MZ\x90 programme").decode()}],
+            "trop lourd au total": heavy,
+        }
+        for label, images in bad.items():
+            self.assertEqual(self.post({"message": "regarde", "images": images}).status, 400, label)
+        self.assertEqual(provider.calls, [])
+
+    def test_recognition_note_uses_the_most_recent_image(self):
+        provider = ScriptedProvider(["Ok."])
+        use_router(provider)
+        from unittest import mock
+        from app import face
+        with mock.patch.object(face, "note_for", return_value="") as note:
+            self.post({"message": "regarde", "images": SERIES})
+        note.assert_called_once()
+        self.assertEqual(note.call_args.args[0], base64.b64decode(SERIES[-1]["b64"]))
+
+
 class ProviderFormatTests(unittest.TestCase):
     messages = [{"role": "user", "content": "regarde-moi", "images": [IMAGE]}]
 
