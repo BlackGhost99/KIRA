@@ -1,6 +1,7 @@
 """Cœur de KIRA : un tour de conversation avec mémoire, outils et bascule de fournisseur."""
 from __future__ import annotations
 
+import base64
 import uuid
 from typing import Iterator
 
@@ -168,6 +169,13 @@ def _run_turn(conversation_id: str | None, text: str, tier: str = "default", pro
                 messages.append({"role": "user", "content": text})
             messages[-1] = {**messages[-1], "images": [image]}
             system.append(LOOK_NOTE)
+            from . import face
+            try:
+                face_note = face.note_for(base64.b64decode(image["b64"]))   # calcul local ; vide si aucun visage n'est enregistré
+            except Exception:   # noqa: BLE001  la reconnaissance est un bonus : elle ne doit jamais empêcher la réponse
+                face_note = ""
+            if face_note:
+                system.append(face_note)
             privacy.mark_private()
             db.update("conversations", conv_id, {"private": 1})
         if project_id:

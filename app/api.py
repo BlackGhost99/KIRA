@@ -388,6 +388,43 @@ def _chat_image(value) -> dict | None:
     return {"mime": mime, "b64": b64}
 
 
+def _face_raw(ctx: Ctx) -> bytes:
+    """Octets de la photo jointe à une requête « visage » (mêmes vérifications que pour le chat)."""
+    image = _chat_image(ctx.body.get("image"))
+    if not image:
+        raise ApiError(400, "Il faut une image.")
+    return base64.b64decode(image["b64"])
+
+
+def _face_call(fn, *args):
+    from . import face
+    try:
+        return fn(*args)
+    except face.FaceError as exc:
+        raise ApiError(exc.status, str(exc))
+
+
+def h_face_status(ctx: Ctx):
+    from . import face
+    return face.status()
+
+
+def h_face_check(ctx: Ctx):
+    """« Qui suis-je ? » : calcul local, aucun moteur d'IA, rien n'est gardé."""
+    from . import face
+    return _face_call(face.identify, _face_raw(ctx))
+
+
+def h_face_enroll(ctx: Ctx):
+    from . import face
+    return _face_call(face.enroll, _face_raw(ctx))
+
+
+def h_face_forget(ctx: Ctx):
+    from . import face
+    return {"forgotten": face.forget()}
+
+
 def h_chat(ctx: Ctx):
     message = ctx.text("message")
     tier = ctx.body.get("tier", "default")
@@ -928,6 +965,10 @@ def routes() -> list[Route]:
         r("/api/conversations/{id}", h_conversation_patch, ["PATCH"]),
         r("/api/conversations/{id}", h_conversation_delete, ["DELETE"]),
         r("/api/chat", h_chat, ["POST"]),
+        r("/api/face", h_face_status, ["GET"]),
+        r("/api/face", h_face_forget, ["DELETE"]),
+        r("/api/face/check", h_face_check, ["POST"]),
+        r("/api/face/enroll", h_face_enroll, ["POST"]),
         r("/api/messages/{id:int}/feedback", h_feedback, ["POST"]),
         r("/api/memory", h_memory_list, ["GET"]),
         r("/api/memory", h_memory_create, ["POST"]),

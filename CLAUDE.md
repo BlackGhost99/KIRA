@@ -113,6 +113,19 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
   la conversation passe en privée ; seuls les moteurs avec vision et de confiance la lisent ; audit `chat_image` sans le contenu.
 - Les tests d'évolution durent ≈ 5 min sous Windows : la suite complète ≈ 9 min.
 
+## Reconnaissance du visage de Brice (21/12/2026, facultative, locale)
+- `app/face.py` : OpenCV (YuNet détecte, SFace calcule une empreinte de 128 nombres), `pip install -r requirements-face.txt` puis
+  `python scripts/kira_face.py setup` (modèles dans `<dossier KIRA>/models`, **épinglés par SHA-256**, un fichier altéré est refusé).
+- Stockage : seulement les empreintes (≤ 5 poses) dans `kv` clé `face_templates`, **jamais de photo**, absentes des sauvegardes
+  (`backup.KV_KEYS`) ; audit `face_enroll` / `face_forget` sans contenu. Seuil de correspondance 0,363 (cosinus, valeur OpenCV pour SFace).
+- Routes propriétaire : `GET|DELETE /api/face`, `POST /api/face/check` (« qui suis-je ? », aucun moteur d'IA), `POST /api/face/enroll`
+  (une pose ; refuse 0 ou plusieurs visages, et un visage très différent de celui déjà retenu).
+- Avatar : boutons « Qui suis-je ? » / « Retenir mon visage » (3 poses) et phrases « qui suis-je », « retiens mon visage »,
+  « oublie mon visage » (`faceIntent` dans `web/avatar-text.js`). « regarde-moi » ajoute au contexte du modèle une note de
+  reconnaissance locale seulement si un visage est enregistré (`face.note_for`, jamais bloquant).
+- **Règle : un indice, jamais une preuve.** Une photo de Brice peut tromper le modèle : ne JAMAIS brancher ce module sur
+  l'authentification, le mode libre, le contrôle total ou les politiques des appareils.
+
 ## Commandes
 ```bash
 python -m unittest discover -s tests -t .      # toute la suite (≈ 50 s : l'évolution relance la suite sur une copie)
