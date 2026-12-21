@@ -1,7 +1,7 @@
 /* Texte de l'avatar : ce que KIRA dit à voix haute et le mot d'appel. Sans réseau ni DOM. */
 const assert = require('assert/strict');
 const path = require('path');
-const { cleanForSpeech, wake, lookRequest, faceIntent, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
+const { cleanForSpeech, wake, lookRequest, faceIntent, engineFailure, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
 
 // --- ce qui est dit ---
 assert.equal(cleanForSpeech('Bonjour **Brice**, ça va ?').spoken, 'Bonjour Brice, ça va ?');
@@ -68,6 +68,13 @@ assert.equal(echoLike('salut', ''), false);
 for (const yes of ['regarde-moi', 'Regarde moi', 'tu me vois ?', 'Tu me vois', 'peux-tu me voir', 'analyse mes traits', "J'ai quelle tête", 'décris-moi', 'regarde mon visage']) {
   assert.equal(lookRequest(yes), true, yes);
 }
+// relances d'un test de vue (« je fais quel signe ? »…) : elles joignent aussi une image
+for (const yes of ['Là je fais quel signe ?', 'je fais quel geste', 'Et là, qu\'est-ce que j\'ai fait ?', 'tu vois ma main ?', 'regarde ma main', 'Tu vois mon visage']) {
+  assert.equal(lookRequest(yes), true, yes);
+}
+for (const no of ['qu\'est-ce que je fais de ma vie ?', 'quel signe astrologique es-tu', 'tu vois la différence', 'regarde la météo', 'j\'ai fait mes devoirs']) {
+  assert.equal(lookRequest(no), false, no);
+}
 for (const no of ['regarde la météo', 'explique-moi la relativité', 'tu vois le problème ?', 'comment vas-tu', 'décris la relativité', '']) {
   assert.equal(lookRequest(no), false, no);
 }
@@ -84,6 +91,15 @@ for (const [kind, phrases] of Object.entries(faceCases)) {
 for (const none of ['regarde-moi', 'tu me vois ?', 'explique la reconnaissance faciale', 'qui est Einstein', 'oublie ce que je viens de dire', 'retiens ce mot', '']) {
   assert.equal(faceIntent(none), null, none);
 }
+// erreur du routeur : confidentialité (rien essayé) ou vrais échecs de moteurs (clé refusée, modèle retiré)
+assert.equal(engineFailure('Aucun fournisseur compatible disponible (mode QUALITY). ').kind, 'private');
+assert.equal(engineFailure('Aucun fournisseur compatible disponible (mode PRIVATE).').kind, 'private');
+const real = engineFailure('Aucun fournisseur compatible disponible (mode QUALITY). gemini: configuration (HTTP 404) | groq: configuration (HTTP 401)');
+assert.equal(real.kind, 'engines');
+assert.equal(real.detail, 'gemini: configuration (HTTP 404) | groq: configuration (HTTP 401)');
+assert.equal(engineFailure('Aucun fournisseur compatible disponible (mode QUALITY). gemini: rate_limit (HTTP 429) Les moteurs sont saturés ou limités pour l\'instant.').kind, 'engines');
+assert.equal(engineFailure('Connexion perdue.'), null);
+assert.equal(engineFailure(''), null);
 // « regarde-moi » reste une demande de description, pas une reconnaissance
 assert.equal(lookRequest('regarde-moi'), true);
 assert.equal(lookRequest('qui suis-je'), false);

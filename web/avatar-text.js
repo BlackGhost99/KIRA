@@ -80,6 +80,10 @@
     /\bregarde[- ]moi\b/, /\bregarde mon (visage|expression|tete)\b/, /\btu me (vois|regardes)\b/, /\bpeux[- ]tu me (voir|regarder)\b/,
     /\b(vois|voit)[- ]tu (quelque chose|comment|mon)\b/, /\banalyse (mes traits|mon visage|mon expression)\b/, /\bdecris[- ]moi\b/,
     /\bcomment (je (suis|parais|vais))\b.*\b(tete|visage|mine)\b/, /\bj['’]ai quelle (tete|mine)\b/, /\bregarde ma (tete|mine)\b/,
+    // relances typiques d'un test de vue : « je fais quel signe ? », « qu'est-ce que j'ai fait ? », « tu vois ma main ? »
+    /\bje (fais|viens de faire) quel (geste|signe)\b/, /\bquel (geste|signe) (je|j['’]ai)\b/,
+    /\bla,? qu['’]est[- ]ce que (je fais|j['’]ai fait|je viens de faire)\b/, /\btu vois (ma main|mes mains|mon visage|ce que je)\b/,
+    /\bregarde (ma main|mes mains|ce que (je|j['’]))\b/,
   ];
   function lookRequest(command) {
     const t = plain(command);
@@ -98,7 +102,16 @@
     return null;
   }
 
-  const api = { cleanForSpeech, wake, interpret, echoLike, lookRequest, faceIntent, WINDOW_MS, MAX_SPOKEN };
+  // Erreur « Aucun fournisseur compatible disponible (mode X). <détail> » du routeur : sans détail, aucun moteur n'a même été essayé
+  // (conversation privée sans moteur de confiance) ; avec détail, des moteurs ont échoué (clé refusée, modèle retiré, quota).
+  function engineFailure(message) {
+    const m = String(message || "");
+    if (!/fournisseur compatible/i.test(m)) return null;
+    const detail = m.replace(/^.*?\(mode \w+\)\.?\s*/i, "").trim();
+    return detail ? { kind: "engines", detail } : { kind: "private", detail: "" };
+  }
+
+  const api = { cleanForSpeech, wake, interpret, echoLike, lookRequest, faceIntent, engineFailure, WINDOW_MS, MAX_SPOKEN };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KiraSpeechText = api;
 })(typeof window !== "undefined" ? window : globalThis);

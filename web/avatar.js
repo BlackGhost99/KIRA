@@ -24,6 +24,7 @@
     mouthNow: 0,
     voice: null,
     cam: { on: false, stream: null, detector: null, face: null, seenAt: 0, lastDetect: 0, lastTime: -1, starting: false },
+    watch: false,        // « Elle me voit » : une image de la caméra part avec chaque message (jamais retenu d'une session à l'autre)
   };
   try { S.convId = sessionStorage.getItem("kira-avatar-conv"); } catch (e) { /* stockage refusé : on continue sans */ }
 
@@ -126,12 +127,16 @@
   }
 
   function fail(message) {
-    if (/fournisseur compatible/i.test(message || "")) {
+    const failure = T.engineFailure(message);
+    if (failure && failure.kind === "private") {
       // La conversation est devenue privée (KIRA a lu des données personnelles) et aucun moteur n'est déclaré « de confiance » :
       // on repart sur une conversation neuve pour ne pas rester bloqué.
       S.convId = null;
       try { sessionStorage.removeItem("kira-avatar-conv"); } catch (e) { /* ignoré */ }
       message = "Cette conversation touchait à des données privées et aucun moteur n'est déclaré de confiance : je repars sur une conversation neuve. Redis-moi ta demande.";
+    } else if (failure) {
+      // Des moteurs ont été essayés et ont tous échoué (clé refusée, modèle retiré, quota…) : on dit la vraie cause, pas la confidentialité.
+      message = "Aucun moteur d'IA n'a pu me répondre (" + failure.detail + "). Vérifie les clés et les modèles dans le fichier .env de KIRA.";
     }
     caption(message);
     hint("");
@@ -317,15 +322,30 @@
   function askOrLook(text) {
     const face = T.faceIntent(text);
     if (face) { ({ who: whoAmI, enroll: enrollFace, forget: forgetFace })[face](); return; }
-    if (!T.lookRequest(text)) { ask(text); return; }
+    const asked = T.lookRequest(text);
+    if (!asked && !S.watch) { ask(text); return; }
     const image = captureFrame();
     if (!image) {
+      if (!asked) { ask(text); hint("Ma caméra ne donne pas d'image : je te réponds sans te voir."); return; }
       S.openUntil = Date.now() + T.WINDOW_MS;
       say("Ma caméra est éteinte. Allume-la avec le bouton Caméra, ou la touche C, puis redis-moi de te regarder.");
       return;
     }
-    hint("Je te regarde… (cette image part vers le moteur d'IA, une seule fois)");
     ask(text, image);
+    hint(asked ? "Je te regarde… (cette image part vers le moteur d'IA, une seule fois)" : "Elle te voit : une image part avec ce message.");
+  }
+  // « Elle me voit » : ce n'est PAS une vidéo en continu, c'est une image fixe jointe à chaque message tant que c'est allumé.
+  function toggleWatch() {
+    if (S.watch) {
+      S.watch = false;
+      pressed("#btn-see", false);
+      hint("Je ne te vois plus : plus aucune image ne part avec tes messages.");
+      return;
+    }
+    S.watch = true;
+    pressed("#btn-see", true);
+    if (!S.cam.on) startCamera();
+    else hint("Je te vois : une image part avec chacun de tes messages (pas de vidéo, rien n'est gardé).");
   }
   function stopRequest() { if (S.abort) S.abort.abort(); }
 
@@ -406,7 +426,8 @@
       c.on = true; c.face = null; c.seenAt = 0; c.lastTime = -1;
       pressed("#btn-cam", true);
       try { localStorage.setItem("kira-avatar-cam", "1"); } catch (e) { /* tant pis : elle ne se rallumera pas seule */ }
-      hint("Caméra allumée : je te regarde. Rien n'est envoyé ni enregistré.");
+      hint(S.watch ? "Je te vois : une image part avec chacun de tes messages (pas de vidéo, rien n'est gardé)."
+        : "Caméra allumée : je te regarde. Rien n'est envoyé ni enregistré.");
     } catch (e) {
       stopCamera(false);
       hint(e && e.name === "NotAllowedError" ? "Caméra refusée : autorise-la pour que je te regarde."
@@ -420,7 +441,9 @@
     const v = $("#cam");
     if (v) v.srcObject = null;
     c.stream = null; c.detector = null; c.on = false; c.face = null;
+    S.watch = false;                      // sans caméra, plus d'image jointe aux messages
     pressed("#btn-cam", false);
+    pressed("#btn-see", false);
     if (remember) { try { localStorage.removeItem("kira-avatar-cam"); } catch (e) { /* ignoré */ } }
   }
   function toggleCamera() {
@@ -475,6 +498,7 @@
     $("#btn-mute").addEventListener("click", toggleMute);
     $("#btn-stop").addEventListener("click", stopAll);
     $("#btn-cam").addEventListener("click", toggleCamera);
+    $("#btn-see").addEventListener("click", toggleWatch);
     $("#btn-who").addEventListener("click", whoAmI);
     $("#btn-enroll").addEventListener("click", enrollFace);
     $("#face").addEventListener("click", stopAll);
