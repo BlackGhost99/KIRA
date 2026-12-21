@@ -126,12 +126,16 @@
   }
 
   function fail(message) {
-    if (/fournisseur compatible/i.test(message || "")) {
+    const failure = T.engineFailure(message);
+    if (failure && failure.kind === "private") {
       // La conversation est devenue privée (KIRA a lu des données personnelles) et aucun moteur n'est déclaré « de confiance » :
       // on repart sur une conversation neuve pour ne pas rester bloqué.
       S.convId = null;
       try { sessionStorage.removeItem("kira-avatar-conv"); } catch (e) { /* ignoré */ }
       message = "Cette conversation touchait à des données privées et aucun moteur n'est déclaré de confiance : je repars sur une conversation neuve. Redis-moi ta demande.";
+    } else if (failure) {
+      // Des moteurs ont été essayés et ont tous échoué (clé refusée, modèle retiré, quota…) : on dit la vraie cause, pas la confidentialité.
+      message = "Aucun moteur d'IA n'a pu me répondre (" + failure.detail + "). Vérifie les clés et les modèles dans le fichier .env de KIRA.";
     }
     caption(message);
     hint("");
