@@ -24,7 +24,8 @@
     mouthNow: 0,
     voice: null,
     cam: { on: false, stream: null, detector: null, face: null, seenAt: 0, lastDetect: 0, lastTime: -1, starting: false },
-    watch: false,        // « Elle me voit » : une image de la caméra part avec chaque message (jamais retenu d'une session à l'autre)
+    watch: false,        // « Elle me voit » : des images de la caméra partent avec chaque message (jamais retenu d'une session à l'autre)
+    frames: [], frameTimer: null,   // les 3 dernières petites images, en mémoire seulement
   };
   try { S.convId = sessionStorage.getItem("kira-avatar-conv"); } catch (e) { /* stockage refusé : on continue sans */ }
 
@@ -80,7 +81,8 @@
     S.abort = new AbortController();
     let answered = false;
     const payload = { message: text, conversation_id: S.convId };
-    if (image) payload.image = image;
+    if (Array.isArray(image)) payload.images = image;      // courte série (de la plus ancienne à la plus récente) : pour voir un geste
+    else if (image) payload.image = image;
     try {
       let res = await call("/api/chat", { method: "POST", body: JSON.stringify(payload), signal: S.abort.signal });
       if (res.status === 401 && (await call("/api/auth/refresh", { method: "POST" })).ok) {
@@ -258,14 +260,27 @@
     if (S.state === "listening") caption("");    // pas pour moi : je ne retiens rien
   }
   // « Kira, regarde-moi » : UNE image de la caméra part vers le moteur d'IA, seulement sur ta demande, et n'est pas gardée.
-  function captureFrame() {
+  function captureFrame(width = 640, quality = 0.75) {
     const v = $("#cam");
     if (!S.cam.on || !v || v.readyState < 2 || !v.videoWidth) return null;
     const canvas = document.createElement("canvas");
-    canvas.width = 640; canvas.height = Math.round(640 * v.videoHeight / v.videoWidth);
+    canvas.width = width; canvas.height = Math.round(width * v.videoHeight / v.videoWidth);
     canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL("image/jpeg", 0.75);
+    const url = canvas.toDataURL("image/jpeg", quality);
     return { mime: "image/jpeg", b64: url.slice(url.indexOf(",") + 1) };
+  }
+  // « Elle me voit » garde en mémoire (jamais écrites, jamais envoyées seules) les 3 dernières petites images, une toutes les 0,6 s :
+  // au moment d'envoyer ton message elles partent avec l'image actuelle, pour qu'elle voie un geste et pas seulement une pose.
+  function startFrames() {
+    stopFrames();
+    S.frameTimer = setInterval(() => {
+      const f = captureFrame(320, 0.6);
+      if (f) { S.frames.push(f); if (S.frames.length > 3) S.frames.shift(); }
+    }, 600);
+  }
+  function stopFrames() {
+    if (S.frameTimer) clearInterval(S.frameTimer);
+    S.frameTimer = null; S.frames = [];
   }
   // ---------- reconnaissance de ton visage ----------
   // Tout se calcule sur ce PC par le serveur local (OpenCV) ; aucun moteur d'IA n'intervient, la photo n'est pas gardée.
@@ -331,21 +346,25 @@
       say("Ma caméra est éteinte. Allume-la avec le bouton Caméra, ou la touche C, puis redis-moi de te regarder.");
       return;
     }
-    ask(text, image);
-    hint(asked ? "Je te regarde… (cette image part vers le moteur d'IA, une seule fois)" : "Elle te voit : une image part avec ce message.");
+    const series = S.watch ? S.frames.slice(-3) : [];
+    ask(text, series.length ? [...series, image] : image);
+    hint(asked && !S.watch ? "Je te regarde… (cette image part vers le moteur d'IA, une seule fois)"
+      : "Elle te voit : " + (series.length + 1) + " image(s) récente(s) partent avec ce message.");
   }
-  // « Elle me voit » : ce n'est PAS une vidéo en continu, c'est une image fixe jointe à chaque message tant que c'est allumé.
+  // « Elle me voit » : ce n'est PAS une vidéo en continu, ce sont 4 images fixes (≈ 2 s) jointes à chaque message tant que c'est allumé.
   function toggleWatch() {
     if (S.watch) {
       S.watch = false;
+      stopFrames();
       pressed("#btn-see", false);
       hint("Je ne te vois plus : plus aucune image ne part avec tes messages.");
       return;
     }
     S.watch = true;
     pressed("#btn-see", true);
+    startFrames();
     if (!S.cam.on) startCamera();
-    else hint("Je te vois : une image part avec chacun de tes messages (pas de vidéo, rien n'est gardé).");
+    else hint("Je te vois : 4 images récentes (≈ 2 s) partent avec chacun de tes messages (pas de vidéo, rien n'est gardé).");
   }
   function stopRequest() { if (S.abort) S.abort.abort(); }
 
@@ -426,7 +445,7 @@
       c.on = true; c.face = null; c.seenAt = 0; c.lastTime = -1;
       pressed("#btn-cam", true);
       try { localStorage.setItem("kira-avatar-cam", "1"); } catch (e) { /* tant pis : elle ne se rallumera pas seule */ }
-      hint(S.watch ? "Je te vois : une image part avec chacun de tes messages (pas de vidéo, rien n'est gardé)."
+      hint(S.watch ? "Je te vois : 4 images récentes (≈ 2 s) partent avec chacun de tes messages (pas de vidéo, rien n'est gardé)."
         : "Caméra allumée : je te regarde. Rien n'est envoyé ni enregistré.");
     } catch (e) {
       stopCamera(false);
@@ -442,6 +461,7 @@
     if (v) v.srcObject = null;
     c.stream = null; c.detector = null; c.on = false; c.face = null;
     S.watch = false;                      // sans caméra, plus d'image jointe aux messages
+    stopFrames();
     pressed("#btn-cam", false);
     pressed("#btn-see", false);
     if (remember) { try { localStorage.removeItem("kira-avatar-cam"); } catch (e) { /* ignoré */ } }

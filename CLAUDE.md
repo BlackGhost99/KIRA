@@ -113,6 +113,20 @@ Le serveur utilise encore les fournisseurs du routeur ; ne jamais présenter leu
   la conversation passe en privée ; seuls les moteurs avec vision et de confiance la lisent ; audit `chat_image` sans le contenu.
 - Les tests d'évolution durent ≈ 5 min sous Windows : la suite complète ≈ 9 min.
 
+## Vue : « Elle me voit » (21/12/2026) : des images, pas de vidéo
+- Bouton « Elle me voit » de l'avatar (éteint par défaut, jamais retenu, coupé avec la caméra) : à chaque message partent **4 images
+  récentes** (3 petites 320 px prises toutes les 0,6 s en mémoire + l'image actuelle 640 px), de la plus ancienne à la plus récente, pour
+  qu'elle voie un geste. `/api/chat` accepte `image` (une) ou `images` (≤ 4, ≤ 800 Ko base64 au total, sous `BODY_LIMIT`) ; jamais stockées ;
+  conversation privée ; la reconnaissance locale regarde la plus récente ; audit `chat_image` (octets + nombre, jamais le contenu).
+- **Ce n'est pas de la vidéo en direct** et KIRA doit le dire telle quelle : règle « Ta vue » dans `system_stable` (elle ne voit QUE l'image
+  jointe ; sans image elle ne décrit jamais l'apparence ni les gestes de Brice). Ce prompt ne doit pas contenir le mot « caméra »
+  (un test s'en sert pour distinguer un tour sans photo). Vraie vidéo = autre moteur/protocole, à décider.
+- Les images partent vers le moteur déclaré « de confiance » (`LLM_TRUSTED_PROVIDERS`, dans le `.env` local, absent de GitHub).
+- L'erreur « Aucun fournisseur compatible » de l'avatar n'est « conversation privée » que sans détail ; avec détail (clé 401, modèle 404,
+  surcharge 503) elle affiche les moteurs en échec (`engineFailure` dans `web/avatar-text.js`). Gemini 2.5 est retiré (404) : `GEMINI_MODEL`.
+- **Le `.env`, la base (`kira.db`, empreintes de visage) et les modèles OpenCV restent sur le PC** (`%LOCALAPPDATA%\KIRA`), jamais sur GitHub :
+  sur un nouveau PC, refaire `init`, remettre les clés, `pip install -r requirements-face.txt` + `scripts/kira_face.py setup`, ré-enregistrer le visage.
+
 ## Reconnaissance du visage de Brice (21/12/2026, facultative, locale)
 - `app/face.py` : OpenCV (YuNet détecte, SFace calcule une empreinte de 128 nombres), `pip install -r requirements-face.txt` puis
   `python scripts/kira_face.py setup` (modèles dans `<dossier KIRA>/models`, **épinglés par SHA-256**, un fichier altéré est refusé).

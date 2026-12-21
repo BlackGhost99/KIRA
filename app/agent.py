@@ -128,8 +128,15 @@ LOOK_NOTE = (
 )
 
 
+LOOK_SERIES_NOTE = (
+    "Plusieurs images se suivent, de la plus ancienne à la plus récente (environ une demi-seconde d'écart) : compare-les pour "
+    "comprendre le MOUVEMENT (un geste, un signe de la main, un changement d'expression) et décris ce mouvement, pas seulement "
+    "la dernière image. Ce n'est pas une vidéo : quelques instants figés. Si rien ne bouge, dis-le."
+)
+
+
 def run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "",
-             image: dict | None = None) -> Iterator[dict]:
+             image: dict | list | None = None) -> Iterator[dict]:
     conv = get_db().q1("SELECT private FROM conversations WHERE id = ?", [conversation_id]) if conversation_id else None
     from . import workspace
     selected = get_db().q1("SELECT project_id FROM conversations WHERE id = ?", [conversation_id]) if conversation_id else None
@@ -140,7 +147,7 @@ def run_turn(conversation_id: str | None, text: str, tier: str = "default", proj
 
 
 def _run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "",
-              image: dict | None = None) -> Iterator[dict]:
+              image: dict | list | None = None) -> Iterator[dict]:
     """Un tour de conversation. Produit des événements : conversation, status, message ou error."""
     text = (text or "").strip()
     if not text:
@@ -172,11 +179,14 @@ def _run_turn(conversation_id: str | None, text: str, tier: str = "default", pro
             # Sa photo n'est montrée qu'à ce tour, jamais enregistrée ; la conversation devient privée (seuls les moteurs de confiance la lisent).
             if not messages or messages[-1]["role"] != "user":
                 messages.append({"role": "user", "content": text})
-            messages[-1] = {**messages[-1], "images": [image]}
+            images = list(image) if isinstance(image, list) else [image]
+            messages[-1] = {**messages[-1], "images": images}
             system.append(LOOK_NOTE)
+            if len(images) > 1:
+                system.append(LOOK_SERIES_NOTE)
             from . import face
             try:
-                face_note = face.note_for(base64.b64decode(image["b64"]))   # calcul local ; vide si aucun visage n'est enregistré
+                face_note = face.note_for(base64.b64decode(images[-1]["b64"]))   # la plus récente ; calcul local, vide si aucun visage enregistré
             except Exception:   # noqa: BLE001  la reconnaissance est un bonus : elle ne doit jamais empêcher la réponse
                 face_note = ""
             if face_note:

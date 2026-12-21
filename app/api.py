@@ -388,6 +388,24 @@ def _chat_image(value) -> dict | None:
     return {"mime": mime, "b64": b64}
 
 
+IMAGE_MAX_COUNT = 4          # quelques images récentes (≈ 2 s) pour comprendre un geste ; pas de vidéo
+IMAGE_MAX_TOTAL_B64 = 800_000    # sous BODY_LIMIT (1 Mo) avec la marge du reste de la requête
+
+
+def _chat_images(body: dict) -> list[dict]:
+    """Une image (`image`) ou une courte série (`images`, de la plus ancienne à la plus récente), chacune vérifiée."""
+    many = body.get("images")
+    if many in (None, ""):
+        one = _chat_image(body.get("image"))
+        return [one] if one else []
+    if not isinstance(many, list) or len(many) > IMAGE_MAX_COUNT:
+        raise ApiError(400, f"« images » : une liste de {IMAGE_MAX_COUNT} images au plus.")
+    out = [img for img in (_chat_image(v) for v in many) if img]
+    if sum(len(i["b64"]) for i in out) > IMAGE_MAX_TOTAL_B64:
+        raise ApiError(400, "Images trop lourdes.")
+    return out
+
+
 def _face_raw(ctx: Ctx) -> bytes:
     """Octets de la photo jointe à une requête « visage » (mêmes vérifications que pour le chat)."""
     image = _chat_image(ctx.body.get("image"))
@@ -431,9 +449,10 @@ def h_chat(ctx: Ctx):
     if tier not in ("default", "deep"):
         tier = "default"
     conversation_id = ctx.body.get("conversation_id") or None
-    image = _chat_image(ctx.body.get("image"))
-    if image:
-        audit.log("chat_image", {"bytes": len(image["b64"]) * 3 // 4})   # on trace l'envoi, jamais l'image
+    images = _chat_images(ctx.body)
+    image = images if len(images) > 1 else (images[0] if images else None)
+    if images:
+        audit.log("chat_image", {"bytes": sum(len(i["b64"]) for i in images) * 3 // 4, "count": len(images)})   # on trace l'envoi, jamais l'image
     engine = ctx.body.get("engine") or ""
     if engine and engine not in {p.name for p in get_router().providers}:
         raise ApiError(400, "Moteur inconnu : " + str(engine)[:40])
