@@ -86,7 +86,19 @@
     return LOOK.some((re) => re.test(t));
   }
 
-  const api = { cleanForSpeech, wake, interpret, echoLike, lookRequest, WINDOW_MS, MAX_SPOKEN };
+  // Reconnaissance de ton visage (calcul local) : « retiens mon visage », « qui suis-je ? », « oublie mon visage ».
+  const FACE = {
+    forget: [/\b(oublie|efface|supprime|retire)\b.*\b(mon visage|ma tete|mes traits)\b/],
+    enroll: [/\b(retiens|retenir|enregistre|enregistrer|memorise|memoriser|apprends|apprendre)\b.*\b(mon visage|ma tete|mes traits)\b/],
+    who: [/\bqui suis[- ]je\b/, /\b(tu |me )?me reconnais\b/, /\breconnais[- ]tu (moi|mon visage)\b/, /\bsais[- ]tu qui je suis\b/],
+  };
+  function faceIntent(command) {
+    const t = plain(command);
+    for (const kind of ["forget", "enroll", "who"]) if (FACE[kind].some((re) => re.test(t))) return kind;
+    return null;
+  }
+
+  const api = { cleanForSpeech, wake, interpret, echoLike, lookRequest, faceIntent, WINDOW_MS, MAX_SPOKEN };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KiraSpeechText = api;
 })(typeof window !== "undefined" ? window : globalThis);

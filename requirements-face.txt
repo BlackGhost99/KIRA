@@ -1,0 +1,4 @@
+# Reconnaissance de ton visage (facultative, 100 % locale) : pip install -r requirements-face.txt
+# Puis : python scripts/kira_face.py setup   (télécharge deux modèles de ~38 Mo, vérifiés par SHA-256)
+# Volontairement hors de requirements.txt : Render / Docker n'en ont pas besoin.
+opencv-python-headless>=4.10

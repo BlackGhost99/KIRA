@@ -1,7 +1,7 @@
 /* Texte de l'avatar : ce que KIRA dit à voix haute et le mot d'appel. Sans réseau ni DOM. */
 const assert = require('assert/strict');
 const path = require('path');
-const { cleanForSpeech, wake, lookRequest, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
+const { cleanForSpeech, wake, lookRequest, faceIntent, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
 
 // --- ce qui est dit ---
 assert.equal(cleanForSpeech('Bonjour **Brice**, ça va ?').spoken, 'Bonjour Brice, ça va ?');
@@ -71,6 +71,22 @@ for (const yes of ['regarde-moi', 'Regarde moi', 'tu me vois ?', 'Tu me vois', '
 for (const no of ['regarde la météo', 'explique-moi la relativité', 'tu vois le problème ?', 'comment vas-tu', 'décris la relativité', '']) {
   assert.equal(lookRequest(no), false, no);
 }
+
+// reconnaissance de ton visage : trois intentions distinctes, et jamais pour une question ordinaire
+const faceCases = {
+  who: ['qui suis-je', 'Qui suis-je ?', 'tu me reconnais ?', 'est-ce que tu me reconnais', 'reconnais-tu mon visage', 'sais-tu qui je suis'],
+  enroll: ['retiens mon visage', 'enregistre mon visage', 'mémorise mon visage', 'apprends mon visage', 'peux-tu retenir mon visage'],
+  forget: ['oublie mon visage', 'efface mon visage', 'supprime mon visage'],
+};
+for (const [kind, phrases] of Object.entries(faceCases)) {
+  for (const p of phrases) assert.equal(faceIntent(p), kind, p);
+}
+for (const none of ['regarde-moi', 'tu me vois ?', 'explique la reconnaissance faciale', 'qui est Einstein', 'oublie ce que je viens de dire', 'retiens ce mot', '']) {
+  assert.equal(faceIntent(none), null, none);
+}
+// « regarde-moi » reste une demande de description, pas une reconnaissance
+assert.equal(lookRequest('regarde-moi'), true);
+assert.equal(lookRequest('qui suis-je'), false);
 console.log('avatar-text OK');
 
 // --- regard : ton visage dans l'image -> direction du regard ---

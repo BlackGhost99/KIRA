@@ -262,7 +262,61 @@
     const url = canvas.toDataURL("image/jpeg", 0.75);
     return { mime: "image/jpeg", b64: url.slice(url.indexOf(",") + 1) };
   }
+  // ---------- reconnaissance de ton visage ----------
+  // Tout se calcule sur ce PC par le serveur local (OpenCV) ; aucun moteur d'IA n'intervient, la photo n'est pas gardée.
+  // Ce n'est jamais une preuve d'identité : un indice, rien de plus.
+  async function faceRequest(path, method, image) {
+    const res = await call(path, { method, body: image ? JSON.stringify({ image }) : undefined });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  }
+  function needCamera() {
+    const image = captureFrame();
+    if (!image) { S.openUntil = Date.now() + T.WINDOW_MS; say("Ma caméra est éteinte. Allume-la avec le bouton Caméra, ou la touche C, puis redemande-moi."); }
+    return image;
+  }
+  async function whoAmI() {
+    const image = needCamera();
+    if (!image) return;
+    hint("Je regarde qui tu es… (calcul sur ce PC, rien n'est envoyé)");
+    try {
+      const r = await faceRequest("/api/face/check", "POST", image);
+      const d = r.data;
+      if (!r.ok) { say(d.error || "Je n'ai pas pu te regarder."); return; }
+      if (!d.faces) say("Je ne vois aucun visage. Mets-toi face à la caméra, avec de la lumière devant toi.");
+      else if (!d.enrolled) say("Je ne t'ai pas encore appris. Dis « retiens mon visage » ou appuie sur « Retenir mon visage ».");
+      else if (d.match) say("Oui, je te reconnais, Brice.");
+      else say("Je ne te reconnais pas. Si c'est bien toi, mets-toi face à la lumière, ou ajoute une pose avec « Retenir mon visage ».");
+      if (d.score !== null && d.score !== undefined) hint("Similarité " + d.score + " (seuil " + d.threshold + "). C'est un indice, pas une preuve.");
+    } catch (e) { say("Je n'ai pas pu joindre mon calcul de visage."); }
+  }
+  async function enrollFace() {
+    if (!needCamera()) return;
+    const poses = ["de face", "un peu tourné à gauche", "un peu tourné à droite"];
+    let stored = 0;
+    for (let i = 0; i < poses.length; i += 1) {
+      hint("Pose " + (i + 1) + "/" + poses.length + " : reste " + poses[i] + "…");
+      await new Promise((resolve) => setTimeout(resolve, i === 0 ? 1200 : 2200));
+      const image = captureFrame();
+      if (!image) { say("La caméra s'est éteinte pendant l'enregistrement."); return; }
+      try {
+        const r = await faceRequest("/api/face/enroll", "POST", image);
+        if (!r.ok) { say((r.data.error || "Je n'ai pas pu te retenir.") + (stored ? " (" + stored + " pose(s) déjà gardée(s).)" : "")); return; }
+        stored = r.data.enrolled;
+      } catch (e) { say("Je n'ai pas pu joindre mon calcul de visage."); return; }
+    }
+    say("C'est retenu : " + stored + " pose(s) de ton visage, sous forme d'empreintes numériques, sans photo. Demande-moi « qui suis-je ? » pour tester.");
+    hint("Pour tout effacer : dis « oublie mon visage ».");
+  }
+  async function forgetFace() {
+    try {
+      const r = await faceRequest("/api/face", "DELETE");
+      say(r.ok ? "C'est oublié : j'ai effacé " + r.data.forgotten + " pose(s) de ton visage." : (r.data.error || "Je n'ai pas pu l'effacer."));
+    } catch (e) { say("Je n'ai pas pu joindre le serveur."); }
+  }
   function askOrLook(text) {
+    const face = T.faceIntent(text);
+    if (face) { ({ who: whoAmI, enroll: enrollFace, forget: forgetFace })[face](); return; }
     if (!T.lookRequest(text)) { ask(text); return; }
     const image = captureFrame();
     if (!image) {
@@ -421,6 +475,8 @@
     $("#btn-mute").addEventListener("click", toggleMute);
     $("#btn-stop").addEventListener("click", stopAll);
     $("#btn-cam").addEventListener("click", toggleCamera);
+    $("#btn-who").addEventListener("click", whoAmI);
+    $("#btn-enroll").addEventListener("click", enrollFace);
     $("#face").addEventListener("click", stopAll);
     $("#typed").addEventListener("submit", (e) => {
       e.preventDefault();
