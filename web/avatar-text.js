@@ -94,7 +94,9 @@
   const FACE = {
     forget: [/\b(oublie|efface|supprime|retire)\b.*\b(mon visage|ma tete|mes traits)\b/],
     enroll: [/\b(retiens|retenir|enregistre|enregistrer|memorise|memoriser|apprends|apprendre)\b.*\b(mon visage|ma tete|mes traits)\b/],
-    who: [/\bqui suis[- ]je\b/, /\b(tu |me )?me reconnais\b/, /\breconnais[- ]tu (moi|mon visage)\b/, /\bsais[- ]tu qui je suis\b/],
+    who: [/\bqui suis[- ]je\b/, /\b(tu |me )?me reconnais\b/, /\breconnais[- ]tu (moi|mon visage)\b/, /\bsais[- ]tu qui je suis\b/,
+      // « reconnaissance du visage » dit seul (la reconnaissance vocale l'entend souvent « naissance du visage ») : un essai de la reconnaissance
+      /^(la |de la |test (de )?(la )?|essai (de )?(la )?)?(re)?co?nnaissance (du|de mon|de ton) visage$/, /^(la )?naissance du visage$/],
   };
   function faceIntent(command) {
     const t = plain(command);

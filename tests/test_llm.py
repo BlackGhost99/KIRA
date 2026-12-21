@@ -186,3 +186,19 @@ class RouterTests(KiraTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeminiSignatureTests(unittest.TestCase):
+    def test_tool_call_made_by_another_engine_gets_google_placeholder_signature(self):
+        from app.llm.base import ToolCall
+        from app.llm.openai_compat import GOOGLE_NO_SIGNATURE, convert_messages
+        msgs = [
+            {"role": "user", "content": "x"},
+            {"role": "assistant", "content": "", "tool_calls": [ToolCall("c1", "list_dir", {}, {}), ToolCall("c2", "status", {}, {"google": {"thought_signature": "vraie"}})]},
+            {"role": "tool", "tool_call_id": "c1", "name": "list_dir", "content": "ok"},
+        ]
+        calls = convert_messages([], msgs, google=True)[1]["tool_calls"]
+        self.assertEqual(calls[0]["extra_content"], {"google": {"thought_signature": GOOGLE_NO_SIGNATURE}})
+        self.assertEqual(calls[1]["extra_content"]["google"]["thought_signature"], "vraie")   # la vraie signature n'est jamais écrasée
+        other = convert_messages([], msgs, google=False)[1]["tool_calls"]
+        self.assertNotIn("extra_content", other[0])                                          # les autres fournisseurs n'en reçoivent pas

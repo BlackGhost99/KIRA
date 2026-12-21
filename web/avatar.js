@@ -399,16 +399,17 @@
     el.lidL.setAttribute("height", lid); el.lidR.setAttribute("height", lid);
     // Regard : ton visage si la caméra est allumée et te voit, sinon le pointeur ; tête qui flotte à peine
     detectFace(now);
+    refreshCamStatus(now);
     const aim = G.target(S.cam.face, S.cam.seenAt, now, pointer);
-    gaze = G.smooth(gaze, aim, dt, aim.source === "face" ? 140 : 90);
-    const gx = gaze.x * 3.2, gy = gaze.y * 2.2;
+    gaze = G.smooth(gaze, aim, dt, aim.source === "face" ? 70 : 90);
+    const gx = gaze.x * 5, gy = gaze.y * 3.2;      // l'iris va jusqu'au bord de l'œil : le mouvement se voit
     const eye = (iris, glint, cx) => {
       iris.setAttribute("cx", (cx + gx).toFixed(2)); iris.setAttribute("cy", (-12 + gy).toFixed(2));
       glint.setAttribute("cx", (cx - 2 + gx).toFixed(2)); glint.setAttribute("cy", (-14 + gy).toFixed(2));
     };
     eye(el.pupilL, el.glintL, -21); eye(el.pupilR, el.glintR, 21);
     const bob = Math.sin(t * 0.9) * 1.6;
-    el.head.setAttribute("transform", `translate(${(gaze.x * 2).toFixed(2)} ${(bob + gaze.y).toFixed(2)}) rotate(${(gaze.x * 1.5).toFixed(2)})`);
+    el.head.setAttribute("transform", `translate(${(gaze.x * 7).toFixed(2)} ${(bob + gaze.y * 4).toFixed(2)}) rotate(${(gaze.x * 4).toFixed(2)})`);
     const brow = S.state === "thinking" ? -4 : S.state === "listening" ? -2 : 0;
     el.browL.setAttribute("transform", `translate(0 ${brow})`); el.browR.setAttribute("transform", `translate(0 ${brow})`);
     // Halo et anneau : l'état se lit à leur rythme
@@ -419,16 +420,57 @@
   }
 
   // ---------- caméra : elle te regarde ----------
+  function camStatus(text, ok) {
+    const el = $("#cam-status");
+    el.textContent = text || "";
+    el.dataset.ok = ok ? "true" : "false";
+  }
+  // Mis à jour deux fois par seconde : dit ce que la caméra voit vraiment (jamais d'image affichée).
+  let lastStatus = 0;
+  function refreshCamStatus(now) {
+    if (now - lastStatus < 500) return;
+    lastStatus = now;
+    const c = S.cam;
+    if (!c.on) { if (!c.starting) camStatus("Caméra éteinte (touche C pour que je te regarde).", false); return; }
+    if (now - c.seenAt < 1500) camStatus("Caméra : je te vois.", true);
+    else camStatus("Caméra allumée, mais je ne vois aucun visage : mets-toi face à l'écran, avec de la lumière devant toi.", false);
+  }
   // Tout se passe sur ce PC : le détecteur de visage (web/avatar-vendor) tourne dans la page, l'image ne va nulle part et n'est
   // pas enregistrée. Éteinte par défaut ; ton choix est retenu.
-  async function loadDetector() {
+  // L'analyse d'une image prend ≈ 70 ms : dans la page elle figerait l'animation (regard saccadé, en retard). Elle tourne donc dans un
+  // worker (web/avatar-detector.js) ; si le navigateur ne peut pas, on retombe sur la page elle-même (plus lent).
+  function workerDetector() {
+    return new Promise((resolve, reject) => {
+      let worker;
+      try { worker = new Worker("/avatar-detector.js", { type: "module" }); } catch (e) { reject(e); return; }
+      const det = { worker, busy: false, close() { worker.terminate(); } };
+      const giveUp = setTimeout(() => { worker.terminate(); reject(new Error("le détecteur n'a pas démarré")); }, 60000);
+      worker.onerror = (e) => { clearTimeout(giveUp); worker.terminate(); reject(new Error(e.message || "worker refusé")); };
+      worker.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === "ready") { clearTimeout(giveUp); resolve(det); }
+        else if (m.type === "error") { clearTimeout(giveUp); worker.terminate(); reject(new Error(m.message)); }
+        else if (m.type === "face") {
+          det.busy = false;
+          const box = G.biggest(m.boxes.map((boundingBox) => ({ boundingBox })));
+          const g = box && G.gazeFromBox(box, m.w, m.h);
+          if (g) { S.cam.face = g; S.cam.seenAt = performance.now(); }
+        } else if (m.type === "warn" && !S.cam.warned) { S.cam.warned = true; console.warn("Caméra : analyse impossible", m.message); }
+      };
+      worker.postMessage({ type: "init" });
+    });
+  }
+  async function pageDetector() {
     const mod = await import("/avatar-vendor/vision_bundle.mjs");
-    const files = await mod.FilesetResolver.forVisionTasks("/avatar-vendor/wasm");
+    const files = await mod.FilesetResolver.forVisionTasks("/avatar-vendor/wasm", true);
     // Processeur : ce modèle est minuscule (230 Ko) et le GPU peut « réussir » sans rien détecter selon les pilotes.
     return mod.FaceDetector.createFromOptions(files, {
       baseOptions: { modelAssetPath: "/avatar-vendor/blaze_face_short_range.tflite", delegate: "CPU" },
       runningMode: "VIDEO", minDetectionConfidence: 0.5,
     });
+  }
+  async function loadDetector() {
+    try { return await workerDetector(); } catch (e) { console.warn("Détecteur en arrière-plan indisponible, j'analyse dans la page :", e); return pageDetector(); }
   }
   async function startCamera() {
     const c = S.cam;
@@ -436,6 +478,7 @@
     if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { hint("Pas de caméra utilisable dans ce navigateur."); return; }
     c.starting = true;
     hint("J'allume la caméra…");
+    camStatus("Caméra : j'allume… (le détecteur de visage se charge, quelques secondes)", false);
     try {
       c.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
       const v = $("#cam");
@@ -449,8 +492,13 @@
         : "Caméra allumée : je te regarde. Rien n'est envoyé ni enregistré.");
     } catch (e) {
       stopCamera(false);
-      hint(e && e.name === "NotAllowedError" ? "Caméra refusée : autorise-la pour que je te regarde."
-        : "Je n'arrive pas à allumer la caméra" + (e && e.message ? " (" + e.message + ")." : "."));
+      const why = e && e.name === "NotAllowedError" ? "Caméra refusée : autorise-la pour que je te regarde."
+        : e && e.name === "NotFoundError" ? "Aucune caméra trouvée sur ce PC."
+        : e && e.name === "NotReadableError" ? "La caméra est utilisée par un autre programme (Teams, Zoom, l'appareil photo…) : ferme-le."
+        : "Je n'arrive pas à allumer la caméra" + (e && e.message ? " (" + e.message + ")." : ".");
+      hint(why);
+      camStatus(why, false);
+      lastStatus = performance.now() + 8000;   // on laisse la raison affichée quelques secondes
     } finally { c.starting = false; }
   }
   function stopCamera(remember = true) {
@@ -464,15 +512,25 @@
     stopFrames();
     pressed("#btn-cam", false);
     pressed("#btn-see", false);
-    if (remember) { try { localStorage.removeItem("kira-avatar-cam"); } catch (e) { /* ignoré */ } }
+    if (remember) { try { localStorage.setItem("kira-avatar-cam", "0"); } catch (e) { /* ignoré */ } }
   }
   function toggleCamera() {
     if (S.cam.on) { stopCamera(); hint("Caméra éteinte."); } else startCamera();
   }
-  // ~12 analyses par seconde suffisent pour un regard ; on n'analyse pas deux fois la même image.
+  // Une analyse à la fois ; on n'en lance pas deux sur la même image.
   function detectFace(now) {
     const c = S.cam, v = $("#cam");
-    if (!c.on || !c.detector || now - c.lastDetect < 80 || v.readyState < 2 || v.currentTime === c.lastTime) return;
+    if (!c.on || !c.detector || v.readyState < 2 || v.currentTime === c.lastTime) return;
+    if (c.detector.worker) {
+      if (c.detector.busy || now - c.lastDetect < 30) return;
+      c.lastDetect = now; c.lastTime = v.currentTime; c.detector.busy = true;
+      const det = c.detector;
+      createImageBitmap(v, { resizeWidth: 320 })
+        .then((bitmap) => det.worker.postMessage({ type: "frame", bitmap, t: performance.now() }, [bitmap]))
+        .catch(() => { det.busy = false; });
+      return;
+    }
+    if (now - c.lastDetect < 80) return;
     c.lastDetect = now; c.lastTime = v.currentTime;
     try {
       const box = G.biggest(c.detector.detectForVideo(v, now).detections);
@@ -540,9 +598,10 @@
     S.voice = pickVoice();
     requestAnimationFrame(frame);
     if (await ensureLogin()) startConversation();
-    let wanted = false;
-    try { wanted = localStorage.getItem("kira-avatar-cam") === "1"; } catch (e) { /* ignoré */ }
-    if (wanted) startCamera();
+    // Allumée d'office (tu as demandé qu'elle te regarde) tant que tu ne l'as pas éteinte toi-même : ce choix-là est retenu.
+    let off = false;
+    try { off = localStorage.getItem("kira-avatar-cam") === "0"; } catch (e) { /* ignoré */ }
+    if (!off) startCamera();
   }
   init();
 })();

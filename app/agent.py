@@ -97,7 +97,7 @@ def system_dynamic(user_text: str) -> str:
         parts.append("## Souvenirs et connaissances en lien avec la question\n" + "\n".join(lines))
     machines = devices.prompt_summary()
     if machines:
-        parts.append("## Tes machines (cœur)\n" + machines)
+        parts.append("## Tes machines (cœur)\n" + machines + WINDOWS_FOLDERS_NOTE)
     return "\n\n".join(parts)
 
 
@@ -119,6 +119,15 @@ def _title(text: str) -> str:
     one_line = " ".join(text.split())
     return clip(one_line, 60) or "Nouvelle conversation"
 
+
+# Sous Windows, « le Bureau » (ou Documents…) est souvent redirigé par OneDrive : créer dans C:\\Users\\X\\Desktop met le fichier dans un
+# dossier que Brice ne voit jamais. Vu en vrai le 22/12 : « elle ne peut même pas créer un dossier » alors qu'elle l'avait fait au mauvais endroit.
+WINDOWS_FOLDERS_NOTE = (
+    "\nSous Windows, ne devine jamais le chemin du Bureau, des Documents ou des Téléchargements : OneDrive les déplace souvent (le Bureau de "
+    "Brice est peut-être C:\\Users\\<nom>\\OneDrive\\Bureau). Avant de créer ou chercher quelque chose « sur le Bureau », demande le vrai "
+    "chemin avec la commande PowerShell [Environment]::GetFolderPath('Desktop') (de même 'MyDocuments'), puis vérifie que c'est bien là "
+    "(liste le dossier) et dis à Brice le chemin exact où tu as agi."
+)
 
 LOOK_NOTE = (
     "Brice t'a demandé de le regarder (ou a activé ta vue) : l'image jointe à son message est une photo de lui prise À L'INSTANT par la caméra de ton visage. "

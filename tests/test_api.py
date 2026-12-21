@@ -65,6 +65,9 @@ class AccessTests(ApiTestCase):
         self.assertIn("'wasm-unsafe-eval'", avatar.headers["content-security-policy"])
         self.assertIn("camera=(self)", avatar.headers["permissions-policy"])
         self.assertIn("script-src 'self' 'wasm-unsafe-eval';", avatar.headers["content-security-policy"])
+        worker = call(app, "GET", "/avatar-detector.js")   # le worker du détecteur : WebAssembly oui, caméra non (elle ne dépend que de la page)
+        self.assertIn("'wasm-unsafe-eval'", worker.headers["content-security-policy"])
+        self.assertIn("camera=()", worker.headers["permissions-policy"])
         for path in ("/", "/index.html", "/healthz", "/avatar.js", "/avatar-vendor/vision_bundle.mjs"):
             r = call(app, "GET", path)
             self.assertNotIn("wasm-unsafe-eval", r.headers["content-security-policy"], path)
@@ -74,7 +77,7 @@ class AccessTests(ApiTestCase):
         js = call(app, "GET", "/avatar-vendor/vision_bundle.mjs")
         self.assertEqual(js.status, 200)
         self.assertIn("javascript", js.headers["content-type"])
-        self.assertEqual(call(app, "GET", "/avatar-vendor/wasm/vision_wasm_internal.wasm").headers["content-type"], "application/wasm")
+        self.assertEqual(call(app, "GET", "/avatar-vendor/wasm/vision_wasm_module_internal.wasm").headers["content-type"], "application/wasm")
         self.assertEqual(call(app, "GET", "/avatar-vendor/blaze_face_short_range.tflite").status, 200)
 
     def test_api_responses_are_not_cached_and_shell_is_revalidated(self):
