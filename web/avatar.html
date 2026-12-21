@@ -91,13 +91,17 @@
   <input id="typed-input" type="text" autocomplete="off" placeholder="Écrire à KIRA (Échap pour fermer)">
 </form>
 
+<video id="cam" class="cam" playsinline muted aria-hidden="true"></video>
+
 <nav class="dock" aria-label="Commandes">
   <button id="btn-mic" type="button" title="Couper ou rouvrir le micro (Espace)" aria-pressed="false">Micro coupé</button>
   <button id="btn-mute" type="button" title="Couper la voix (M)" aria-pressed="false">Voix</button>
+  <button id="btn-cam" type="button" title="Allumer ou éteindre la caméra : je te regarde (C)" aria-pressed="false">Caméra</button>
   <button id="btn-stop" type="button" title="Arrêter de parler (Échap)">Stop</button>
 </nav>
 
 <script src="/avatar-text.js"></script>
+<script src="/avatar-gaze.js"></script>
 <script src="/avatar.js"></script>
 </body>
 </html>

@@ -75,7 +75,18 @@
     return h.filter((w) => pool.has(w)).length / h.length >= 0.7;
   }
 
-  const api = { cleanForSpeech, wake, interpret, echoLike, WINDOW_MS, MAX_SPOKEN };
+  /* « regarde-moi », « tu me vois ? », « analyse mes traits » : Brice demande qu'elle le regarde par la caméra. */
+  const LOOK = [
+    /\bregarde[- ]moi\b/, /\bregarde mon (visage|expression|tete)\b/, /\btu me (vois|regardes)\b/, /\bpeux[- ]tu me (voir|regarder)\b/,
+    /\b(vois|voit)[- ]tu (quelque chose|comment|mon)\b/, /\banalyse (mes traits|mon visage|mon expression)\b/, /\bdecris[- ]moi\b/,
+    /\bcomment (je (suis|parais|vais))\b.*\b(tete|visage|mine)\b/, /\bj['’]ai quelle (tete|mine)\b/, /\bregarde ma (tete|mine)\b/,
+  ];
+  function lookRequest(command) {
+    const t = plain(command);
+    return LOOK.some((re) => re.test(t));
+  }
+
+  const api = { cleanForSpeech, wake, interpret, echoLike, lookRequest, WINDOW_MS, MAX_SPOKEN };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KiraSpeechText = api;
 })(typeof window !== "undefined" ? window : globalThis);

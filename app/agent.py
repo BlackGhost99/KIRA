@@ -114,17 +114,27 @@ def _title(text: str) -> str:
     return clip(one_line, 60) or "Nouvelle conversation"
 
 
-def run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "") -> Iterator[dict]:
+LOOK_NOTE = (
+    "Brice t'a demandé de le regarder : l'image jointe à son message est une photo de lui prise À L'INSTANT par la caméra de ton visage. "
+    "Décris ce que tu y vois (expression, regard, posture, lumière, ambiance) comme une IMPRESSION, avec chaleur et franchise. "
+    "Ne pose aucun diagnostic de santé ou d'émotion certaine, n'invente rien que tu ne vois pas, et si l'image est floue, sombre ou "
+    "sans visage, dis-le simplement. Ne la retiens pas comme un souvenir sauf si Brice le demande."
+)
+
+
+def run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "",
+             image: dict | None = None) -> Iterator[dict]:
     conv = get_db().q1("SELECT private FROM conversations WHERE id = ?", [conversation_id]) if conversation_id else None
     from . import workspace
     selected = get_db().q1("SELECT project_id FROM conversations WHERE id = ?", [conversation_id]) if conversation_id else None
     project_id = selected['project_id'] if selected else project_id
     selected_project = workspace.project(project_id) if project_id else None
     with privacy.scope(bool(conv and conv["private"]) or bool(selected_project and selected_project['private']) or get_router().mode() == "PRIVATE"):
-        yield from _run_turn(conversation_id, text, tier, project_id, engine)
+        yield from _run_turn(conversation_id, text, tier, project_id, engine, image)
 
 
-def _run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "") -> Iterator[dict]:
+def _run_turn(conversation_id: str | None, text: str, tier: str = "default", project_id: str | None = None, engine: str = "",
+              image: dict | None = None) -> Iterator[dict]:
     """Un tour de conversation. Produit des événements : conversation, status, message ou error."""
     text = (text or "").strip()
     if not text:
@@ -152,6 +162,14 @@ def _run_turn(conversation_id: str | None, text: str, tier: str = "default", pro
             db.update('conversations', conv_id, {'project_id': project_id, 'private': int(privacy.is_private())})
         messages = _history(conv_id)
         system = [system_stable(), system_dynamic(text)]
+        if image:
+            # Sa photo n'est montrée qu'à ce tour, jamais enregistrée ; la conversation devient privée (seuls les moteurs de confiance la lisent).
+            if not messages or messages[-1]["role"] != "user":
+                messages.append({"role": "user", "content": text})
+            messages[-1] = {**messages[-1], "images": [image]}
+            system.append(LOOK_NOTE)
+            privacy.mark_private()
+            db.update("conversations", conv_id, {"private": 1})
         if project_id:
             from . import workspace
             system.append(workspace.prompt(project_id, text))

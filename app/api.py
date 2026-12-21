@@ -1,6 +1,8 @@
 """API HTTP de KIRA (Starlette). Sessions du propriétaire, accès machine et tâches planifiées séparés."""
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import queue
@@ -362,12 +364,39 @@ def h_conversation_delete(ctx: Ctx):
     return {"ok": True}
 
 
+IMAGE_MAX_B64 = 600_000     # photo de l'avatar : un JPEG 640×480 pèse ~60 Ko
+IMAGE_MAGIC = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG",), "image/webp": (b"RIFF",)}
+
+
+def _chat_image(value) -> dict | None:
+    """Photo jointe à un message du propriétaire (caméra de l'avatar) : type, taille et contenu vérifiés."""
+    if value in (None, ""):
+        return None
+    if not isinstance(value, dict):
+        raise ApiError(400, "« image » doit être un objet {mime, b64}.")
+    mime, b64 = value.get("mime"), value.get("b64")
+    if mime not in IMAGE_MAGIC or not isinstance(b64, str) or not b64:
+        raise ApiError(400, "Image refusée : JPEG, PNG ou WebP seulement.")
+    if len(b64) > IMAGE_MAX_B64:
+        raise ApiError(400, "Image trop lourde.")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (ValueError, binascii.Error):
+        raise ApiError(400, "Image illisible.")
+    if not raw.startswith(IMAGE_MAGIC[mime]):
+        raise ApiError(400, "Le contenu ne correspond pas au type d'image annoncé.")
+    return {"mime": mime, "b64": b64}
+
+
 def h_chat(ctx: Ctx):
     message = ctx.text("message")
     tier = ctx.body.get("tier", "default")
     if tier not in ("default", "deep"):
         tier = "default"
     conversation_id = ctx.body.get("conversation_id") or None
+    image = _chat_image(ctx.body.get("image"))
+    if image:
+        audit.log("chat_image", {"bytes": len(image["b64"]) * 3 // 4})   # on trace l'envoi, jamais l'image
     engine = ctx.body.get("engine") or ""
     if engine and engine not in {p.name for p in get_router().providers}:
         raise ApiError(400, "Moteur inconnu : " + str(engine)[:40])
@@ -378,7 +407,7 @@ def h_chat(ctx: Ctx):
 
     def work() -> None:
         try:
-            for event in agent.run_turn(conversation_id, message, tier, ctx.body.get("project_id") or None, engine):
+            for event in agent.run_turn(conversation_id, message, tier, ctx.body.get("project_id") or None, engine, image):
                 events.put(event)
         except Exception as exc:  # noqa: BLE001
             audit.log("chat_stream_error", {"error": f"{type(exc).__name__}: {exc}"[:300]})

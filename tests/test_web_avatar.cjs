@@ -1,7 +1,7 @@
 /* Texte de l'avatar : ce que KIRA dit à voix haute et le mot d'appel. Sans réseau ni DOM. */
 const assert = require('assert/strict');
 const path = require('path');
-const { cleanForSpeech, wake, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
+const { cleanForSpeech, wake, lookRequest, MAX_SPOKEN } = require(path.resolve(__dirname, '..', 'web', 'avatar-text.js'));
 
 // --- ce qui est dit ---
 assert.equal(cleanForSpeech('Bonjour **Brice**, ça va ?').spoken, 'Bonjour Brice, ça va ?');
@@ -64,4 +64,44 @@ assert.equal(echoLike('non attends, explique-moi la relativité', said), false);
 assert.equal(echoLike('', said), false);
 assert.equal(echoLike('salut', ''), false);
 
+// « regarde-moi » déclenche la caméra ; une question ordinaire non
+for (const yes of ['regarde-moi', 'Regarde moi', 'tu me vois ?', 'Tu me vois', 'peux-tu me voir', 'analyse mes traits', "J'ai quelle tête", 'décris-moi', 'regarde mon visage']) {
+  assert.equal(lookRequest(yes), true, yes);
+}
+for (const no of ['regarde la météo', 'explique-moi la relativité', 'tu vois le problème ?', 'comment vas-tu', 'décris la relativité', '']) {
+  assert.equal(lookRequest(no), false, no);
+}
 console.log('avatar-text OK');
+
+// --- regard : ton visage dans l'image -> direction du regard ---
+const G = require(path.resolve(__dirname, '..', 'web', 'avatar-gaze.js'));
+const centre = G.gazeFromBox({ originX: 280, originY: 160, width: 80, height: 100 }, 640, 480);
+assert.ok(Math.abs(centre.x) < 0.01 && Math.abs(centre.y) < 0.35, 'visage au centre : regard au centre');
+const leftInImage = G.gazeFromBox({ originX: 40, originY: 160, width: 80, height: 100 }, 640, 480);
+assert.ok(leftInImage.x > 0.5, 'visage à gauche de l\'image brute = toi à droite de l\'écran : elle regarde à droite');
+const rightInImage = G.gazeFromBox({ originX: 520, originY: 160, width: 80, height: 100 }, 640, 480);
+assert.ok(rightInImage.x < -0.5);
+const high = G.gazeFromBox({ originX: 280, originY: 0, width: 80, height: 100 }, 640, 480);
+assert.ok(high.y < -0.3, 'visage en haut de l\'image : elle lève les yeux');
+assert.equal(G.gazeFromBox({ originX: 0, originY: 0, width: 10, height: 10 }, 0, 480), null);
+assert.equal(G.gazeFromBox(null, 640, 480), null);
+assert.ok(Math.abs(G.gazeFromBox({ originX: 0, originY: 0, width: 640, height: 480 }, 640, 480).x) <= 1, 'toujours borné');
+
+// lissage : se rapproche sans dépasser, plus vite avec un petit tau
+const s1 = G.smooth({ x: 0, y: 0 }, { x: 1, y: 1 }, 50, 150);
+assert.ok(s1.x > 0 && s1.x < 1);
+assert.ok(G.smooth({ x: 0, y: 0 }, { x: 1, y: 1 }, 50, 50).x > s1.x);
+assert.deepEqual(G.smooth({ x: 0.3, y: 0 }, { x: 1, y: 1 }, 0, 150), { x: 0.3, y: 0 });
+
+// cible : visage récent sinon pointeur
+const ptr = { x: 0.2, y: -0.2 };
+assert.equal(G.target({ x: 0.9, y: 0 }, 1000, 1500, ptr).source, 'face');
+assert.equal(G.target({ x: 0.9, y: 0 }, 1000, 1000 + G.LOST_MS + 1, ptr).source, 'pointer');
+assert.equal(G.target(null, 0, 10, ptr).source, 'pointer');
+
+// plusieurs visages : le plus grand
+const two = [{ boundingBox: { originX: 0, originY: 0, width: 30, height: 30 } }, { boundingBox: { originX: 5, originY: 5, width: 90, height: 90 } }, {}];
+assert.equal(G.biggest(two).width, 90);
+assert.equal(G.biggest([]), null);
+assert.equal(G.biggest(undefined), null);
+console.log('avatar-gaze OK');
